@@ -1,0 +1,195 @@
+{
+  "updatedIst": "12 Dec 2026, 6:44 PM IST",
+  "loop": {
+    "running": true,
+    "pid": 245953,
+    "startedIst": "6:39 PM IST",
+    "endsIst": "13 Dec 2026, 6:39 PM IST",
+    "killSwitch": false,
+    "liveMode": true,
+    "autoBuy": true,
+    "autoSell": true
+  },
+  "wallet": {
+    "address": "3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5",
+    "sol": 1.13,
+    "usd": 65.42,
+    "solPriceUsd": 57.89,
+    "ticketSol": 0.4318,
+    "feeReserveSol": 0.03,
+    "ticketsAffordable": 2
+  },
+  "pnl": {
+    "realizedTodayUsd": 0,
+    "unrealizedUsd": 0,
+    "dailyLossCapUsd": 50,
+    "dailyLossUsedUsd": 0
+  },
+  "openPositions": [],
+  "closedTrades": [],
+  "limits": {
+    "maxOpen": 4,
+    "maxEntriesPerDay": 6,
+    "entriesToday": 0
+  },
+  "rpc": {
+    "primary": "mainnet.helius-rpc.com",
+    "slot": 480618090,
+    "endpoints": [
+      {
+        "host": "mainnet.helius-rpc.com",
+        "role": "Primary (Helius)",
+        "cooling": false,
+        "latencyMs": 889
+      },
+      {
+        "host": "api.mainnet-beta.solana.com",
+        "role": "Public fallback",
+        "cooling": false,
+        "latencyMs": -1
+      },
+      {
+        "host": "api.mainnet.solana.com",
+        "role": "Public fallback",
+        "cooling": false,
+        "latencyMs": -1
+      }
+    ]
+  },
+  "checks": [
+    {
+      "timeIst": "6:33 PM",
+      "mode": "live",
+      "symbol": "ADAM",
+      "verdict": "BUY",
+      "reason": "passed",
+      "liqUsd": 60276,
+      "ageMin": 427,
+      "lpLockedPct": 100,
+      "top10Pct": 21.7,
+      "insiders": 0,
+      "graphInsiders": 59
+    },
+    {
+      "timeIst": "4:15 PM",
+      "mode": "check",
+      "symbol": "TA",
+      "verdict": "SKIP",
+      "reason": "graph_insiders",
+      "liqUsd": 43641,
+      "ageMin": 809,
+      "lpLockedPct": 100,
+      "top10Pct": 20.35,
+      "insiders": 0,
+      "graphInsiders": 295
+    },
+    {
+      "timeIst": "4:14 PM",
+      "mode": "paper",
+      "symbol": "MOONCAT",
+      "verdict": "SKIP",
+      "reason": "insiders",
+      "liqUsd": 42760,
+      "ageMin": 2022,
+      "lpLockedPct": 100,
+      "top10Pct": 22.72,
+      "insiders": 488,
+      "graphInsiders": -1
+    },
+    {
+      "timeIst": "4:14 PM",
+      "mode": "paper",
+      "symbol": "BEAT",
+      "verdict": "SKIP",
+      "reason": "insiders",
+      "liqUsd": 73916,
+      "ageMin": 329,
+      "lpLockedPct": 99.99,
+      "top10Pct": 17.2,
+      "insiders": 200,
+      "graphInsiders": -1
+    },
+    {
+      "timeIst": "4:14 PM",
+      "mode": "paper",
+      "symbol": "TA",
+      "verdict": "SKIP",
+      "reason": "insiders",
+      "liqUsd": 43780,
+      "ageMin": 807,
+      "lpLockedPct": 100,
+      "top10Pct": 20.35,
+      "insiders": 295,
+      "graphInsiders": -1
+    },
+    {
+      "timeIst": "4:14 PM",
+      "mode": "paper",
+      "symbol": "CLAVICULAR",
+      "verdict": "SKIP",
+      "reason": "lp_unlocked",
+      "liqUsd": 38356,
+      "ageMin": 257,
+      "lpLockedPct": 52.21,
+      "top10Pct": 6.22,
+      "insiders": 0,
+      "graphInsiders": -1
+    },
+    {
+      "timeIst": "4:14 PM",
+      "mode": "check",
+      "symbol": "Punch",
+      "verdict": "SKIP",
+      "reason": "insiders",
+      "liqUsd": 348387,
+      "ageMin": 446503,
+      "lpLockedPct": 99.98,
+      "top10Pct": 11.21,
+      "insiders": 1173,
+      "graphInsiders": -1
+    }
+  ],
+  "events": [
+    {
+      "timeIst": "6:39 PM",
+      "message": "Live loop started for 1440 min",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "6:33 PM",
+      "message": "ADAM passed every entry gate; the buy did not go through (transaction simulation failed)",
+      "tone": "warn"
+    },
+    {
+      "timeIst": "5:49 PM",
+      "message": "Live loop started for 1440 min",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "5:31 PM",
+      "message": "Live loop started for 1440 min",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "5:30 PM",
+      "message": "Live loop started for 9 min",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "4:15 PM",
+      "message": "Paper loop ended",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "4:14 PM",
+      "message": "Paper loop started for 1 min",
+      "tone": "ok"
+    }
+  ],
+  "notice": {
+    "tone": "warn",
+    "lead": "Last live entry did not fill.",
+    "text": "At 6:33 PM IST, ADAM passed every entry gate, but the buy failed with \"Transaction simulation failed\". No position was opened and the wallet balance is unchanged."
+  },
+  "scannerNote": "1 of 7 checks passed the door. ADAM passed at 6:33 PM IST with 100% LP locked, top 10 at 21.7% and a 2.62% buy-then-sell round trip."
+}

@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Live read-only dashboard for the Solana memecoin trading desk.">
+  <meta name="theme-color" content="#07090d">
+  <title>Solana Memecoin Desk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111814'/%3E%3Cpath d='M8 22V14M12 22V10M16 22V16M20 22V8M24 22V12' stroke='%23d6ef4a' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem("soldesk-theme");
+        if (t !== "light" && t !== "dark") {
+          t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
+        }
+        document.documentElement.setAttribute("data-theme", t);
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute("content", t === "light" ? "#eef1f4" : "#07090d");
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
+    })();
+  </script>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to desk</a>
+  <header class="top">
+    <div class="brand">
+      <svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
+        <rect width="32" height="32" rx="8" fill="currentColor"/>
+        <path d="M8 22V14M12 22V10M16 22V16M20 22V8M24 22V12" fill="none" stroke="#142000" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+      <div class="brand-text">
+        <h1>Solana Memecoin Desk</h1>
+        <p id="loop-line" class="sub">Loading desk…</p>
+      </div>
+    </div>
+    <div class="top-side">
+      <div id="status-row" class="status-row" aria-label="Desk status"></div>
+      <div class="tools">
+        <a id="solscan" class="btn" href="https://solscan.io/account/3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5" target="_blank" rel="noopener noreferrer">
+          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3.5 3.5h4v1.4h-2.6v6.2h6.2V8.5H13v4.1a.9.9 0 0 1-.9.9H3.4a.9.9 0 0 1-.9-.9V4.4a.9.9 0 0 1 .9-.9Zm5.2 0H13v4.3h-1.4V6.1L7.4 10.3 6.4 9.3l4.2-4.2H8.7V3.5Z"/></svg>
+          Solscan
+        </a>
+        <time id="snap-time" class="snap-time">—</time>
+        <button id="theme" class="icon-btn" type="button" aria-label="Toggle color theme">
+          <svg class="icon-sun" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 2.2a.7.7 0 0 1 .7.7v1a.7.7 0 1 1-1.4 0v-1A.7.7 0 0 1 8 2.2Zm0 8.2a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8Zm0 1.4a3.8 3.8 0 1 1 0-7.6 3.8 3.8 0 0 1 0 7.6Zm5.1-4.5a.7.7 0 0 1-.7.7h-1a.7.7 0 1 1 0-1.4h1a.7.7 0 0 1 .7.7ZM4.6 8a.7.7 0 0 1-.7.7h-1a.7.7 0 1 1 0-1.4h1a.7.7 0 0 1 .7.7Zm6.9 3.5a.7.7 0 0 1 0 1l-.7.7a.7.7 0 0 1-1-1l.7-.7a.7.7 0 0 1 1 0ZM5.2 4.5a.7.7 0 0 1 0 1l-.7.7a.7.7 0 1 1-1-1l.7-.7a.7.7 0 0 1 1 0Zm6.3-1a.7.7 0 0 1 0 1l-.7.7a.7.7 0 1 1-1-1l.7-.7a.7.7 0 0 1 1 0ZM5.2 11.5a.7.7 0 0 1 0 1l-.7.7a.7.7 0 0 1-1-1l.7-.7a.7.7 0 0 1 1 0ZM8 11.4a.7.7 0 0 1 .7.7v1a.7.7 0 1 1-1.4 0v-1a.7.7 0 0 1 .7-.7Z"/></svg>
+          <svg class="icon-moon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8.6 2.1a.7.7 0 0 1 .3.8 4.6 4.6 0 0 0 5.2 6 .7.7 0 0 1 .8.9A6.4 6.4 0 1 1 7.8 1.8a.7.7 0 0 1 .8.3Z"/></svg>
+        </button>
+        <button id="refresh" class="btn btn-accent" type="button">
+          <svg class="refresh-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M13.2 8a5.2 5.2 0 0 1-8.8 3.7.7.7 0 0 1 1-1A3.8 3.8 0 1 0 4.3 8H6a.7.7 0 0 1 0 1.4H2.7A.7.7 0 0 1 2 8.7V5.4a.7.7 0 0 1 1.4 0v1.5a5.2 5.2 0 0 1 9.8 1.1Z"/></svg>
+          <span>Refresh</span>
+        </button>
+      </div>
+    </div>
+  </header>
+  <p id="sync-note" class="sync-note" role="status"></p>
+  <main id="main">
+    <p class="loading">Loading desk…</p>
+  </main>
+  <footer class="foot">
+    <p>Public read-only view. This page holds no keys and does not sign.</p>
+    <a href="https://solscan.io/account/3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5" target="_blank" rel="noopener noreferrer">3Btuzx…Sp1r5 on Solscan</a>
+  </footer>
+  <noscript>
+    <p class="banner warn static-noscript">This dashboard needs JavaScript to load the desk snapshot.</p>
+  </noscript>
+  <script src="app.js" defer></script>
+</body>
+</html>
