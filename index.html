@@ -1,69 +1,187 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="dark">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Live read-only dashboard for the Solana memecoin trading desk.">
-  <meta name="theme-color" content="#07090d">
-  <title>Solana Memecoin Desk</title>
-  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23111814'/%3E%3Cpath d='M8 22V14M12 22V10M16 22V16M20 22V8M24 22V12' stroke='%23d6ef4a' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E">
-  <script>
-    (function () {
-      try {
-        var t = localStorage.getItem("soldesk-theme");
-        if (t !== "light" && t !== "dark") {
-          t = window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark";
-        }
-        document.documentElement.setAttribute("data-theme", t);
-        var meta = document.querySelector('meta[name="theme-color"]');
-        if (meta) meta.setAttribute("content", t === "light" ? "#eef1f4" : "#07090d");
-      } catch (e) {
-        document.documentElement.setAttribute("data-theme", "dark");
-      }
-    })();
-  </script>
+  <meta name="description" content="Read-only Grok Bot trading desk for the public Solana memecoin wallet. Live balance, real scanner checks, and public SOL candles.">
+  <meta name="theme-color" content="#080A0F">
+  <title>Grok Bot Trading Desk</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%23080A0F'/%3E%3Ccircle cx='16' cy='16' r='11' fill='%23fff'/%3E%3Crect x='9.4' y='11' width='3.6' height='8.2' rx='1.8' fill='%23080A0F'/%3E%3Crect x='19' y='11' width='3.6' height='8.2' rx='1.8' fill='%23080A0F'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <a class="skip-link" href="#main">Skip to desk</a>
-  <header class="top">
-    <div class="brand">
-      <svg class="mark" viewBox="0 0 32 32" width="32" height="32" aria-hidden="true">
-        <rect width="32" height="32" rx="8" fill="currentColor"/>
-        <path d="M8 22V14M12 22V10M16 22V16M20 22V8M24 22V12" fill="none" stroke="#142000" stroke-width="2.2" stroke-linecap="round"/>
-      </svg>
-      <div class="brand-text">
-        <h1>Solana Memecoin Desk</h1>
-        <p id="loop-line" class="sub">Loading desk…</p>
+  <a class="skip-link" href="#desk">Skip to desk</a>
+  <div class="terminal" id="desk">
+    <header class="top">
+      <div class="brand">
+        <svg class="emblem" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">
+          <circle cx="16" cy="16" r="14" fill="#f4f7fb"/>
+          <rect x="9.2" y="10.4" width="4" height="8.8" rx="2" fill="#0c0e12"/>
+          <rect x="18.8" y="10.4" width="4" height="8.8" rx="2" fill="#0c0e12"/>
+        </svg>
+        <div class="brand-text">
+          <h1><span class="brand-a">Grok Bot</span> <span class="brand-b">Trading Desk</span></h1>
+          <p class="subline">
+            <span id="clock" class="mono clock">—</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>10 modules</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>fresh memes</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span>spot</span>
+            <span class="sep" aria-hidden="true">·</span>
+            <span class="mono">SOL <span id="sol-px">$—</span></span>
+            <span id="loop-pill" class="pill stop"><span class="dot"></span><span id="loop-label">Loop</span></span>
+            <a id="solscan" class="text-link" href="https://solscan.io/account/3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5" target="_blank" rel="noopener noreferrer">Solscan</a>
+            <button id="refresh" class="btn" type="button">Refresh</button>
+            <span id="sync-note" class="sync-note" role="status"></span>
+          </p>
+        </div>
       </div>
-    </div>
-    <div class="top-side">
-      <div id="status-row" class="status-row" aria-label="Desk status"></div>
-      <div class="tools">
-        <a id="solscan" class="btn" href="https://solscan.io/account/3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5" target="_blank" rel="noopener noreferrer">
-          <svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M3.5 3.5h4v1.4h-2.6v6.2h6.2V8.5H13v4.1a.9.9 0 0 1-.9.9H3.4a.9.9 0 0 1-.9-.9V4.4a.9.9 0 0 1 .9-.9Zm5.2 0H13v4.3h-1.4V6.1L7.4 10.3 6.4 9.3l4.2-4.2H8.7V3.5Z"/></svg>
-          Solscan
-        </a>
-        <time id="snap-time" class="snap-time">—</time>
-        <button id="theme" class="icon-btn" type="button" aria-label="Toggle color theme">
-          <svg class="icon-sun" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8 2.2a.7.7 0 0 1 .7.7v1a.7.7 0 1 1-1.4 0v-1A.7.7 0 0 1 8 2.2Zm0 8.2a2.4 2.4 0 1 0 0-4.8 2.4 2.4 0 0 0 0 4.8Zm0 1.4a3.8 3.8 0 1 1 0-7.6 3.8 3.8 0 0 1 0 7.6Zm5.1-4.5a.7.7 0 0 1-.7.7h-1a.7.7 0 1 1 0-1.4h1a.7.7 0 0 1 .7.7ZM4.6 8a.7.7 0 0 1-.7.7h-1a.7.7 0 1 1 0-1.4h1a.7.7 0 0 1 .7.7Zm6.9 3.5a.7.7 0 0 1 0 1l-.7.7a.7.7 0 0 1-1-1l.7-.7a.7.7 0 0 1 1 0ZM5.2 4.5a.7.7 0 0 1 0 1l-.7.7a.7.7 0 1 1-1-1l.7-.7a.7.7 0 0 1 1 0Zm6.3-1a.7.7 0 0 1 0 1l-.7.7a.7.7 0 1 1-1-1l.7-.7a.7.7 0 0 1 1 0ZM5.2 11.5a.7.7 0 0 1 0 1l-.7.7a.7.7 0 0 1-1-1l.7-.7a.7.7 0 0 1 1 0ZM8 11.4a.7.7 0 0 1 .7.7v1a.7.7 0 1 1-1.4 0v-1a.7.7 0 0 1 .7-.7Z"/></svg>
-          <svg class="icon-moon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="M8.6 2.1a.7.7 0 0 1 .3.8 4.6 4.6 0 0 0 5.2 6 .7.7 0 0 1 .8.9A6.4 6.4 0 1 1 7.8 1.8a.7.7 0 0 1 .8.3Z"/></svg>
-        </button>
-        <button id="refresh" class="btn btn-accent" type="button">
-          <svg class="refresh-icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="M13.2 8a5.2 5.2 0 0 1-8.8 3.7.7.7 0 0 1 1-1A3.8 3.8 0 1 0 4.3 8H6a.7.7 0 0 1 0 1.4H2.7A.7.7 0 0 1 2 8.7V5.4a.7.7 0 0 1 1.4 0v1.5a5.2 5.2 0 0 1 9.8 1.1Z"/></svg>
-          <span>Refresh</span>
-        </button>
+      <div class="balance">
+        <div class="bal-label">Balance <span id="live-tag" class="live-tag is-stale">—</span></div>
+        <div class="bal-num">
+          <div class="eq" aria-hidden="true">
+            <span style="--h:0.42;--d:0.05s"></span>
+            <span style="--h:0.78;--d:0.18s"></span>
+            <span style="--h:0.55;--d:0.02s"></span>
+            <span style="--h:0.92;--d:0.28s"></span>
+            <span style="--h:0.36;--d:0.12s"></span>
+          </div>
+          <div id="bal-usd" class="bal-usd" title="Wallet value">$—</div>
+          <div class="eq eq-r" aria-hidden="true">
+            <span style="--h:0.7;--d:0.22s"></span>
+            <span style="--h:0.4;--d:0.08s"></span>
+            <span style="--h:0.88;--d:0.3s"></span>
+            <span style="--h:0.5;--d:0.14s"></span>
+            <span style="--h:0.66;--d:0.04s"></span>
+          </div>
+        </div>
+        <div id="bal-sub" class="bal-sub mono">—</div>
       </div>
+    </header>
+
+    <div class="mid">
+      <section class="panel wheel-panel" aria-label="Grok Wheel">
+        <header class="panel-h">
+          <h2>Grok Wheel <span>· 10 modules · live desk</span></h2>
+        </header>
+        <div class="wheel-body">
+          <div class="stat-stack">
+            <div class="stat">
+              <div class="k">Scanned</div>
+              <div id="st-scanned" class="stat-v">—</div>
+            </div>
+            <div class="stat">
+              <div class="k">Passed</div>
+              <div id="st-passed" class="stat-v">—</div>
+            </div>
+            <div class="stat">
+              <div class="k">Blocked</div>
+              <div id="st-blocked" class="stat-v bad">—</div>
+            </div>
+            <div class="stat">
+              <div class="k">Open Pos</div>
+              <div id="st-open" class="stat-v">—</div>
+            </div>
+            <div class="stat">
+              <div class="k">RPC Health</div>
+              <div id="st-rpc" class="stat-v">—</div>
+              <div id="st-rpc-sub" class="stat-sub"></div>
+            </div>
+            <div class="tx-box" id="tx-box">
+              <div class="tx-k">Transmitting</div>
+              <div id="tx-name" class="tx-name">SCANNER</div>
+              <svg class="zig" viewBox="0 0 84 16" aria-hidden="true">
+                <polyline points="1,8 8,2 16,14 24,2 32,14 40,2 48,14 56,2 64,14 72,2 80,8"/>
+              </svg>
+            </div>
+          </div>
+          <div class="wheel-stage">
+            <canvas id="wheel" aria-label="Animated Grok Wheel of the ten desk modules and scanned tokens"></canvas>
+          </div>
+        </div>
+        <p id="wheel-alt" class="sr-only"></p>
+      </section>
+
+      <section class="panel verdict-panel" id="verdict-panel" aria-label="Desk verdict">
+        <header class="panel-h">
+          <h2>Desk Verdict</h2>
+          <span id="verdict-spin" class="spin"><i></i><span id="spin-label">Live</span></span>
+        </header>
+        <div class="verdict-body">
+          <div id="verdict-badge" class="verdict wait" role="status">…</div>
+          <div id="verdict-ticker" class="ticker">—</div>
+          <p id="verdict-sub" class="vsub"></p>
+          <p id="verdict-note" class="vnote"></p>
+          <div class="pos-card" id="positions">
+            <div class="k">Position</div>
+            <div id="position-body" class="pos-body">Loading desk…</div>
+          </div>
+          <dl class="metrics">
+            <dt>Tickets Ready</dt><dd id="m-tickets">—</dd>
+            <dt>Daily Loss Cap</dt><dd id="m-loss">—</dd>
+            <dt>Max Open</dt><dd id="m-open">—</dd>
+            <dt>Entries Today</dt><dd id="m-entries">—</dd>
+            <dt>RPC Primary</dt><dd id="m-rpc" class="host">—</dd>
+            <dt>Loop Status</dt><dd id="m-loop">—</dd>
+          </dl>
+        </div>
+      </section>
     </div>
-  </header>
-  <p id="sync-note" class="sync-note" role="status"></p>
-  <main id="main">
-    <p class="loading">Loading desk…</p>
+
+    <div class="bot">
+      <section class="panel chart-panel" id="chart-panel" aria-label="Market chart">
+        <header class="chart-h">
+          <div class="pair-block">
+            <svg class="emblem sm" viewBox="0 0 32 32" width="18" height="18" aria-hidden="true">
+              <circle cx="16" cy="16" r="14" fill="#f4f7fb"/>
+              <rect x="9.2" y="10.4" width="4" height="8.8" rx="2" fill="#0c0e12"/>
+              <rect x="18.8" y="10.4" width="4" height="8.8" rx="2" fill="#0c0e12"/>
+            </svg>
+            <h2 id="chart-pair">SOL/USD</h2>
+            <span id="chart-tf" class="tf">1m · SPOT</span>
+            <button id="chart-switch" class="text-btn" type="button" hidden>SOL/USD</button>
+          </div>
+          <div class="chart-px">
+            <span class="k">Last</span>
+            <span id="chart-last" class="last">—</span>
+            <span id="chart-chg" class="chg">—</span>
+          </div>
+          <span id="mkt-state" class="mkt-state">FLAT</span>
+        </header>
+        <p id="chart-status" class="chart-status"></p>
+        <div class="chart-stage">
+          <canvas id="chart" aria-label="SOL USD candlestick chart"></canvas>
+          <p id="chart-empty" class="chart-empty" hidden></p>
+          <div id="chart-detail" class="chart-detail" hidden></div>
+        </div>
+      </section>
+
+      <section class="panel log-panel" aria-label="Wheel log">
+        <header class="panel-h">
+          <h2 class="term-title"><span class="prompt">&gt;</span> tail -f wheel.log</h2>
+          <span id="log-count" class="meta">0 lines</span>
+        </header>
+        <div id="log" class="tail" role="log"></div>
+      </section>
+    </div>
+  </div>
+
+  <main id="main" class="below">
+    <div id="notice"></div>
+    <p class="section-label">Desk detail</p>
+    <div id="deep"></div>
   </main>
+
   <footer class="foot">
     <p>Public read-only view. This page holds no keys and does not sign.</p>
-    <a href="https://solscan.io/account/3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5" target="_blank" rel="noopener noreferrer">3Btuzx…Sp1r5 on Solscan</a>
+    <a id="foot-wallet" href="https://solscan.io/account/3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5" target="_blank" rel="noopener noreferrer">3Btuzx…Sp1r5 on Solscan</a>
   </footer>
+  <div id="tip" class="tip" hidden></div>
   <noscript>
     <p class="banner warn static-noscript">This dashboard needs JavaScript to load the desk snapshot.</p>
   </noscript>

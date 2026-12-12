@@ -1,6 +1,6 @@
 # Solana Memecoin Desk
 
-Read-only dashboard for the public burner wallet. It shows the latest desk snapshot, the live SOL balance, and the rules the desk is running.
+Read-only trading desk for the public burner wallet. The terminal shows the latest desk snapshot, the live on-chain SOL balance, public SOL/USD candles, and the rules the desk is running. Nothing on the page is a simulated trade, balance, or P&L.
 
 Hosted at [iamgaurangdesai.github.io/soldashboard](https://iamgaurangdesai.github.io/soldashboard/).
 
@@ -31,7 +31,8 @@ Then open `http://127.0.0.1:4173/`.
 - `data/snapshot.json` loads on open, every 60 seconds, and when you press **Refresh**. The request uses `?t=` so the browser does not keep a stale copy.
 - The wallet SOL balance is read with `getBalance` for `3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5`. The page tries the keyless public endpoint `https://solana-rpc.publicnode.com` first. `https://api.mainnet-beta.solana.com` refuses browser requests that send an `Origin` header (HTTP 403), so that URL is the second attempt, not the one used on a normal load.
 - SOL/USD comes from the public Jupiter price API (`lite-api.jup.ag/price/v3`), then CoinGecko’s simple price if Jupiter does not answer.
-- When the balance call succeeds, the wallet card shows **Live on-chain** and the USD value uses the live price when that call also succeeds. If a public call is rate-limited or blocked, that figure falls back to the snapshot and the card shows **Snapshot**.
+- When the balance call succeeds, the balance reads **Live on-chain** and the USD value uses the live price when that call also succeeds. If a public call is rate-limited or blocked, that figure falls back to the snapshot and the label reads **Snapshot**.
+- SOL/USD candles load from Binance public klines (`data-api.binance.vision`, then `api.binance.com`), then Kraken, then CoinGecko OHLC. The chart labels the source and the real bar interval. If every feed fails, the panel says so and draws no candles.
 
 A snapshot push is still required for positions, checks, events, and the loop status. The balance and price do not wait for a deploy.
 
@@ -46,7 +47,7 @@ A snapshot push is still required for positions, checks, events, and the loop st
 | `wallet` | Public `address`, `sol`, `usd`, `solPriceUsd`, `ticketSol`, `feeReserveSol`, `ticketsAffordable`. Used when a live call fails. Tickets on screen are recomputed from a $25 ticket and a 0.03 SOL fee reserve when a price is available. |
 | `pnl` | `realizedTodayUsd`, `unrealizedUsd`, `dailyLossCapUsd`, `dailyLossUsedUsd`. |
 | `limits` | `maxOpen`, `maxEntriesPerDay`, `entriesToday`. |
-| `openPositions` | Empty array shows “Scanning for setups — no open positions”. |
+| `openPositions` | Empty array shows “Flat — waiting for setups...”. |
 | `closedTrades` | Section is omitted while this array is empty. |
 | `rpc` | `primary` hostname, `slot`, and `endpoints[]` with `host`, `role`, `cooling`, `latencyMs`. `latencyMs: -1` means not probed. Healthy means not cooling. |
 | `checks` | Scanner rows. `mode` is `live`, `paper`, or `check`. Filters are **All**, **Live**, and **Paper** (`check` stays under All). |
@@ -112,4 +113,4 @@ data/snapshot.json
 .nojekyll
 ```
 
-The theme toggle is stored in this browser under `soldesk-theme`.
+The first screen is the desk terminal: balance, Grok Wheel (the ten door modules plus scanned tickers from `checks`), verdict and position, SOL/USD candles, and `tail -f wheel.log` built from `events` and `checks`. Scanner door checks, active rules, RPC health, and closed trades (when the snapshot has any) sit below that. The wheel’s radar, beams, and transmitting label are motion only. They do not add log lines or prices.

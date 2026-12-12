@@ -1,5 +1,5 @@
 {
-  "updatedIst": "12 Dec 2026, 6:44 PM IST",
+  "updatedIst": "12 Dec 2026, 7:05 PM IST",
   "loop": {
     "running": true,
     "pid": 245953,
@@ -13,17 +13,17 @@
   "wallet": {
     "address": "3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5",
     "sol": 1.13,
-    "usd": 65.42,
-    "solPriceUsd": 57.89,
+    "usd": 65.43,
+    "solPriceUsd": 57.9,
     "ticketSol": 0.4318,
     "feeReserveSol": 0.03,
     "ticketsAffordable": 2
   },
   "pnl": {
-    "realizedTodayUsd": 0,
-    "unrealizedUsd": 0,
-    "dailyLossCapUsd": 50,
-    "dailyLossUsedUsd": 0
+    "realizedTodayUsd": 0.0,
+    "unrealizedUsd": 0.0,
+    "dailyLossCapUsd": 50.0,
+    "dailyLossUsedUsd": 0.0
   },
   "openPositions": [],
   "closedTrades": [],
@@ -34,13 +34,13 @@
   },
   "rpc": {
     "primary": "mainnet.helius-rpc.com",
-    "slot": 480618090,
+    "slot": 480624086,
     "endpoints": [
       {
         "host": "mainnet.helius-rpc.com",
         "role": "Primary (Helius)",
         "cooling": false,
-        "latencyMs": 889
+        "latencyMs": 881
       },
       {
         "host": "api.mainnet-beta.solana.com",
@@ -65,7 +65,7 @@
       "reason": "passed",
       "liqUsd": 60276,
       "ageMin": 427,
-      "lpLockedPct": 100,
+      "lpLockedPct": 100.0,
       "top10Pct": 21.7,
       "insiders": 0,
       "graphInsiders": 59
@@ -78,7 +78,7 @@
       "reason": "graph_insiders",
       "liqUsd": 43641,
       "ageMin": 809,
-      "lpLockedPct": 100,
+      "lpLockedPct": 100.0,
       "top10Pct": 20.35,
       "insiders": 0,
       "graphInsiders": 295
@@ -91,7 +91,7 @@
       "reason": "insiders",
       "liqUsd": 42760,
       "ageMin": 2022,
-      "lpLockedPct": 100,
+      "lpLockedPct": 100.0,
       "top10Pct": 22.72,
       "insiders": 488,
       "graphInsiders": -1
@@ -117,7 +117,7 @@
       "reason": "insiders",
       "liqUsd": 43780,
       "ageMin": 807,
-      "lpLockedPct": 100,
+      "lpLockedPct": 100.0,
       "top10Pct": 20.35,
       "insiders": 295,
       "graphInsiders": -1
