@@ -1,6 +1,8 @@
 "use strict";
 
-/* Public desk dashboard. No keys, no signing, no authenticated RPC URLs. */
+/* Public read-only desk. No keys, no signing, no authenticated RPC URLs.
+   Candles and the wallet balance come from public endpoints.
+   A feed that does not answer stays empty — nothing here synthesizes prices, trades, or P&L. */
 
 const PUBLIC_WALLET = "3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5";
 const SOL_MINT = "So11111111111111111111111111111111111111112";
@@ -9,12 +11,40 @@ const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
 
-// Foundation mainnet rejects browser Origin requests (403 / invalid CORS).
-// The keyless public endpoint is tried first so a normal load stays quiet
-// and the balance still updates. The foundation URL is the next attempt.
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
   "https://api.mainnet-beta.solana.com",
+];
+
+const CANDLE_FEEDS = [
+  // Binance's public market-data host. api.binance.com is often geo-blocked (HTTP 451)
+  // and then the browser logs a CORS error, so the open data mirror is first.
+  // The spot host is still attempted when the mirror does not answer.
+  { id: "binance", url: "https://data-api.binance.vision/api/v3/klines?symbol=SOLUSDT&interval=1m&limit=60" },
+  { id: "binance", url: "https://api.binance.com/api/v3/klines?symbol=SOLUSDT&interval=1m&limit=60" },
+  { id: "kraken", url: "https://api.kraken.com/0/public/OHLC?pair=SOLUSD&interval=1" },
+  { id: "coingecko", url: "https://api.coingecko.com/api/v3/coins/solana/ohlc?vs_currency=usd&days=1" },
+];
+
+const MODULES = [
+  { id: "SCANNER", code: "SC", icon: "radar", color: "#00E5FF", ink: "#041014", blurb: "Pair discovery" },
+  { id: "RUGCHECK", code: "RG", icon: "shield", color: "#FF2BD6", ink: "#ffffff", blurb: "Score gate" },
+  { id: "LP LOCK", code: "LK", icon: "lock", color: "#FFB020", ink: "#1a1000", blurb: "Lock check" },
+  { id: "TOP-10", code: "10", icon: "bars", color: "#7C5CFF", ink: "#ffffff", blurb: "Holder cap" },
+  { id: "DEV", code: "DV", icon: "user", color: "#FFE14A", ink: "#1a1400", blurb: "Creator wallet" },
+  { id: "INSIDERS", code: "IN", icon: "eye", color: "#FF4D6D", ink: "#ffffff", blurb: "Insider graph" },
+  { id: "HONEYPOT", code: "HP", icon: "hex", color: "#39FF14", ink: "#041404", blurb: "Round-trip quote" },
+  { id: "LIQUIDITY", code: "LQ", icon: "waves", color: "#19F0FF", ink: "#041014", blurb: "Pool depth" },
+  { id: "EXIT", code: "EX", icon: "exit", color: "#FF6A00", ink: "#1a0c00", blurb: "Tripwires" },
+  { id: "EXEC", code: "XC", icon: "bolt", color: "#2962FF", ink: "#ffffff", blurb: "Live routing" },
+];
+
+const TX_CYCLE = [
+  { name: "SCANNER", module: 0 },
+  { name: "RUGCHECK", module: 1 },
+  { name: "LP LOCK", module: 2 },
+  { name: "HONEYPOT", module: 6 },
+  { name: "EXIT WATCH", module: 8 },
 ];
 
 const RULES = {
@@ -141,6 +171,8 @@ const GATES = {
   maxAge: 48 * 60,
 };
 
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
 const state = {
   snap: null,
   snapAt: 0,
@@ -148,18 +180,25 @@ const state = {
   busy: false,
   filter: "all",
   tab: "entry",
-  chain: {
-    sol: null,
-    price: null,
-    balanceOk: false,
-    priceOk: false,
-    host: "",
-    at: 0,
-  },
+  chain: { sol: null, price: null, balanceOk: false, priceOk: false, host: "", at: 0 },
+  candles: [],
+  candleMeta: null,
+  candleError: "",
+  candleStale: false,
+  focus: null,
+  tape: "desk",
+  pointer: null,
+  tipKey: "",
+  chartHover: null,
 };
 
 let gen = 0;
 let pollTimer = 0;
+let wheelRAF = 0;
+let txStep = 0;
+let lastBeamSlot = -1;
+let wheelHits = [];
+let sparks = [];
 
 const $ = (id) => document.getElementById(id);
 
@@ -170,6 +209,11 @@ function esc(value) {
     .replace(/>/g, "&gt;")
     .replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
+}
+
+function setText(id, text) {
+  const el = $(id);
+  if (el) el.textContent = text;
 }
 
 function isRow(value) {
@@ -208,6 +252,12 @@ function formatSol(value) {
   return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
 }
 
+function formatSolFixed(value, digits) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return "—";
+  return n.toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
+}
+
 function formatUsd(value, signed) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "—";
@@ -235,8 +285,7 @@ function formatPct(value, signed) {
 function formatPctPlain(value) {
   const n = Number(value);
   if (!Number.isFinite(n)) return "—";
-  const body = n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
-  return body + "%";
+  return n.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 }) + "%";
 }
 
 function formatCompactUsd(value) {
@@ -300,6 +349,22 @@ function formatPx(value) {
   return (n < 0 ? "−$" : "$") + body;
 }
 
+function formatAxis(n) {
+  if (!Number.isFinite(n)) return "—";
+  const abs = Math.abs(n);
+  if (abs >= 1000) return n.toLocaleString("en-US", { maximumFractionDigits: 1 });
+  if (abs >= 1) return n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (abs >= 0.01) return n.toLocaleString("en-US", { minimumFractionDigits: 4, maximumFractionDigits: 4 });
+  return n.toPrecision(4);
+}
+
+function formatCompact(n) {
+  const abs = Math.abs(n);
+  if (abs >= 1e6) return (n / 1e6).toFixed(2) + "M";
+  if (abs >= 1e3) return (n / 1e3).toFixed(1) + "k";
+  return n.toFixed(abs >= 100 ? 0 : 2);
+}
+
 function formatLatency(ms) {
   const n = Number(ms);
   if (!Number.isFinite(n) || n < 0) return "—";
@@ -349,6 +414,59 @@ function relTime(ts) {
   return "Synced " + Math.floor(m / 60) + "h ago";
 }
 
+function parseClock(label) {
+  const m = String(label || "").trim().match(/^(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(AM|PM)?/i);
+  if (!m) return null;
+  let h = Number(m[1]);
+  const min = Number(m[2]);
+  const sec = m[3] ? Number(m[3]) : 0;
+  const ap = (m[4] || "").toUpperCase();
+  if (ap === "PM" && h < 12) h += 12;
+  if (ap === "AM" && h === 12) h = 0;
+  if (h > 23 || min > 59) return null;
+  return h * 3600 + min * 60 + sec;
+}
+
+function clockLabel(label) {
+  const t = parseClock(label);
+  if (t == null) return String(label || "—");
+  const h = Math.floor(t / 3600);
+  const m = Math.floor((t % 3600) / 60);
+  return String(h).padStart(2, "0") + ":" + String(m).padStart(2, "0");
+}
+
+function formatIstClock(ts) {
+  try {
+    return new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Kolkata",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }).format(new Date(ts));
+  } catch (err) {
+    return "";
+  }
+}
+
+function checkKey(c) {
+  if (!c) return "";
+  return [c.timeIst, c.mode, c.symbol, c.verdict, c.reason].join("|");
+}
+
+function latestCheck(snap) {
+  let best = null;
+  let bestT = -1;
+  snap.checks.forEach((c) => {
+    const t = parseClock(c.timeIst);
+    const score = t == null ? -1 : t;
+    if (!best || score > bestT) {
+      best = c;
+      bestT = score;
+    }
+  });
+  return best;
+}
+
 function normalize(data) {
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("Snapshot was not an object");
@@ -375,17 +493,17 @@ function normalize(data) {
 
 function displayedSol(snap) {
   if (state.chain.balanceOk && Number.isFinite(state.chain.sol)) return state.chain.sol;
-  return toNum(snap.wallet.sol);
+  return snap ? toNum(snap.wallet.sol) : null;
 }
 
 function displayedPrice(snap) {
   if (state.chain.priceOk && Number.isFinite(state.chain.price)) return state.chain.price;
-  return toNum(snap.wallet.solPriceUsd);
+  return snap ? toNum(snap.wallet.solPriceUsd) : null;
 }
 
 function displayedUsd(snap, sol, price) {
   if (Number.isFinite(sol) && Number.isFinite(price)) return sol * price;
-  return toNum(snap.wallet.usd);
+  return snap ? toNum(snap.wallet.usd) : null;
 }
 
 function ticketCount(snap, sol, price) {
@@ -403,15 +521,6 @@ function loopStatus(loop) {
   if (loop.killSwitch) return { key: "kill", label: "Kill Switch" };
   if (loop.running) return { key: "run", label: "Running" };
   return { key: "stop", label: "Stopped" };
-}
-
-function loopLine(loop) {
-  const mode = loop.liveMode === false ? "Paper loop" : loop.liveMode ? "Live loop" : "Loop";
-  const since = loop.startedIst ? "since " + loop.startedIst : "";
-  const until = loop.endsIst ? "until " + loop.endsIst : "";
-  if (loop.killSwitch) return ["Kill switch is on", since, until].filter(Boolean).join(" · ");
-  if (!loop.running) return ["Loop stopped", since].filter(Boolean).join(" · ");
-  return [mode, since, until].filter(Boolean).join(" · ");
 }
 
 function verdictBadge(verdict) {
@@ -434,10 +543,6 @@ function symbolCell(row) {
     return '<a class="sym" href="https://solscan.io/token/' + mint + '" target="_blank" rel="noopener noreferrer">' + esc(sym) + "</a>";
   }
   return '<span class="sym">' + esc(sym) + "</span>";
-}
-
-function breach(value, bad) {
-  return bad ? "breach" : "";
 }
 
 async function fetchWithTimeout(url, options) {
@@ -487,9 +592,7 @@ async function fetchBalance(address) {
 async function fetchPrice() {
   const attempts = [
     async function jupiter() {
-      const res = await fetchWithTimeout(
-        "https://lite-api.jup.ag/price/v3?ids=" + SOL_MINT
-      );
+      const res = await fetchWithTimeout("https://lite-api.jup.ag/price/v3?ids=" + SOL_MINT);
       if (!res.ok) throw new Error("jup " + res.status);
       const json = await res.json();
       const row = json[SOL_MINT] || (json.data && json.data[SOL_MINT]);
@@ -498,9 +601,7 @@ async function fetchPrice() {
       return n;
     },
     async function coingecko() {
-      const res = await fetchWithTimeout(
-        "https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd"
-      );
+      const res = await fetchWithTimeout("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd");
       if (!res.ok) throw new Error("cg " + res.status);
       const json = await res.json();
       const n = Number(json && json.solana && json.solana.usd);
@@ -517,6 +618,86 @@ async function fetchPrice() {
     }
   }
   throw last || new Error("price unavailable");
+}
+
+function validCandle(c) {
+  return c && [c.t, c.o, c.h, c.l, c.c].every(Number.isFinite)
+    && c.o > 0 && c.h > 0 && c.l > 0 && c.c > 0
+    && c.h + 1e-9 >= c.l && c.h + 1e-9 >= c.o && c.h + 1e-9 >= c.c
+    && c.l <= c.o + 1e-9 && c.l <= c.c + 1e-9;
+}
+
+function mapCandleRows(rows, volIndex) {
+  if (!Array.isArray(rows)) throw new Error("shape");
+  const candles = [];
+  rows.forEach((row) => {
+    if (!Array.isArray(row)) return;
+    const rawT = Number(row[0]);
+    const c = {
+      t: rawT > 1e12 ? rawT : rawT * 1000,
+      o: Number(row[1]),
+      h: Number(row[2]),
+      l: Number(row[3]),
+      c: Number(row[4]),
+      v: volIndex == null ? 0 : Number(row[volIndex]) || 0,
+    };
+    if (validCandle(c)) candles.push(c);
+  });
+  candles.sort((a, b) => a.t - b.t);
+  return candles.slice(-60);
+}
+
+function seriesInterval(candles) {
+  if (candles.length < 2) return "SPOT";
+  const deltas = [];
+  for (let i = 1; i < candles.length; i++) deltas.push(candles[i].t - candles[i - 1].t);
+  deltas.sort((a, b) => a - b);
+  const mid = deltas[Math.floor(deltas.length / 2)];
+  const min = mid / 60000;
+  if (!Number.isFinite(min) || min <= 0) return "SPOT";
+  if (min < 1.5) return "1m";
+  if (min < 90) return Math.round(min) + "m";
+  return Math.round(min / 60) + "h";
+}
+
+async function fetchCandles() {
+  let last;
+  for (const feed of CANDLE_FEEDS) {
+    try {
+      const res = await fetchWithTimeout(feed.url);
+      if (!res.ok) throw new Error(feed.id + " " + res.status);
+      const json = await res.json();
+      let candles = [];
+      let symbol = "SOLUSD";
+      if (feed.id === "binance") {
+        candles = mapCandleRows(json, 5);
+        symbol = "SOLUSDT";
+      } else if (feed.id === "kraken") {
+        if (json.error && json.error.length) throw new Error("kraken");
+        const key = Object.keys(json.result || {}).find((k) => k !== "last");
+        if (!key) throw new Error("kraken shape");
+        candles = mapCandleRows(json.result[key], 6);
+        symbol = "SOLUSD";
+      } else {
+        candles = mapCandleRows(json, null);
+        symbol = "SOLUSD";
+      }
+      if (candles.length < 2) throw new Error(feed.id + " short");
+      const host = new URL(feed.url).host;
+      return {
+        candles,
+        meta: {
+          source: feed.id === "binance" ? "BINANCE" : feed.id === "kraken" ? "KRAKEN" : "COINGECKO",
+          symbol,
+          interval: seriesInterval(candles),
+          host,
+        },
+      };
+    } catch (err) {
+      last = err;
+    }
+  }
+  throw last || new Error("candles unavailable");
 }
 
 async function refreshChain(address) {
@@ -540,13 +721,31 @@ async function refreshChain(address) {
   state.chain.at = Date.now();
 }
 
+async function refreshCandles(genId) {
+  try {
+    const pack = await fetchCandles();
+    if (genId !== gen) return;
+    state.candles = pack.candles;
+    state.candleMeta = pack.meta;
+    state.candleStale = false;
+    state.candleError = "";
+  } catch (err) {
+    if (genId !== gen) return;
+    if (!state.candles.length) {
+      state.candleError = "Candle feed unavailable. Public market APIs did not respond. No synthetic prices are shown.";
+    } else {
+      state.candleStale = true;
+    }
+  }
+}
+
 function setBusy(busy) {
   state.busy = busy;
   const btn = $("refresh");
-  const top = document.querySelector(".top");
-  if (btn) btn.classList.toggle("is-busy", busy);
-  if (btn) btn.setAttribute("aria-busy", busy ? "true" : "false");
-  if (top) top.classList.toggle("is-busy", busy);
+  if (btn) {
+    btn.classList.toggle("is-busy", busy);
+    btn.setAttribute("aria-busy", busy ? "true" : "false");
+  }
 }
 
 function updateSyncNote() {
@@ -558,37 +757,287 @@ function updateSyncNote() {
     return;
   }
   note.classList.remove("warn");
-  note.textContent = state.snapAt ? relTime(state.snapAt) : "";
+  const fresh = state.snapAt ? relTime(state.snapAt) : "";
+  const snapWhen = state.snap && state.snap.updatedIst ? "snap " + state.snap.updatedIst : "";
+  note.textContent = [fresh, snapWhen].filter(Boolean).join(" · ");
 }
 
-function renderHeader(snap) {
-  const loop = (snap && snap.loop) || {};
-  const line = $("loop-line");
-  if (line) line.textContent = snap ? loopLine(loop) : (state.snapError || "Loading desk…");
-
-  const time = $("snap-time");
-  if (time) {
-    time.textContent = snap && snap.updatedIst ? snap.updatedIst : "—";
-    time.dateTime = "";
+function tickClock() {
+  const now = new Date();
+  const opt = { hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false };
+  let ist = "—";
+  let utc = "—";
+  try {
+    ist = new Intl.DateTimeFormat("en-GB", Object.assign({ timeZone: "Asia/Kolkata" }, opt)).format(now);
+    utc = new Intl.DateTimeFormat("en-GB", Object.assign({ timeZone: "UTC" }, opt)).format(now);
+  } catch (err) {
+    ist = now.toISOString().slice(11, 19);
+    utc = ist;
   }
+  setText("clock", ist + " IST  ·  " + utc + " UTC");
+}
 
-  const addr = walletAddress(snap);
-  const link = $("solscan");
-  if (link) link.href = "https://solscan.io/account/" + addr;
-
-  const status = $("status-row");
-  if (!status) return;
+function paintBalance(snap) {
+  const tag = $("live-tag");
+  const usdEl = $("bal-usd");
+  const sub = $("bal-sub");
+  const sol = displayedSol(snap);
+  const price = displayedPrice(snap);
+  const usd = displayedUsd(snap, sol, price);
+  const live = state.chain.balanceOk;
+  if (tag) {
+    tag.textContent = live ? "LIVE ON-CHAIN" : snap ? "SNAPSHOT" : "—";
+    tag.className = "live-tag" + (live ? "" : " is-stale");
+    const priceSrc = state.chain.priceOk ? "Jupiter or CoinGecko" : "the snapshot";
+    const balSrc = live ? (state.chain.host || "public RPC") : "the snapshot";
+    tag.title = "SOL balance from " + balSrc + ". USD price from " + priceSrc + ".";
+  }
+  if (usdEl) {
+    usdEl.textContent = formatUsd(usd);
+    usdEl.title = tag ? tag.title : "";
+  }
+  setText("sol-px", Number.isFinite(price) ? formatUsd(price) : "$—");
+  if (!sub) return;
   if (!snap) {
-    status.innerHTML = "";
+    sub.textContent = "—";
     return;
   }
+  const open = snap.openPositions.length;
+  const realized = toNum(snap.pnl.realizedTodayUsd) || 0;
+  const solTxt = Number.isFinite(sol) ? formatSolFixed(sol, 4) : "—";
+  let line = solTxt + " SOL · $" + TICKET_USD + "/ticket · " + open + " open · " + formatUsd(realized) + " today";
+  const unreal = toNum(snap.pnl.unrealizedUsd);
+  if (unreal) line += " · unrealized " + formatUsd(unreal, true);
+  sub.textContent = line;
+  sub.title = Number.isFinite(sol) ? sol.toFixed(6) + " SOL" : "";
+}
+
+function paintChrome(snap) {
+  const loop = (snap && snap.loop) || {};
   const pill = loopStatus(loop);
-  const buyOn = !!loop.autoBuy;
-  const sellOn = !!loop.autoSell;
-  status.innerHTML =
-    '<span class="pill ' + esc(pill.key) + '" title="' + esc(loop.liveMode === false ? "Paper mode" : "Live mode") + '"><span class="dot"></span>' + esc(pill.label) + "</span>" +
-    '<span class="pill ' + (buyOn ? "on" : "off") + '">Auto-Buy ' + (buyOn ? "On" : "Off") + "</span>" +
-    '<span class="pill ' + (sellOn ? "on" : "off") + '">Auto-Sell ' + (sellOn ? "On" : "Off") + "</span>";
+  const loopPill = $("loop-pill");
+  if (loopPill) loopPill.className = "pill " + (snap ? pill.key : "stop");
+  setText("loop-label", snap ? pill.label : "Loop");
+  const spin = $("verdict-spin");
+  if (spin) spin.className = "spin " + (!snap ? "idle" : pill.key === "run" ? "live" : pill.key === "kill" ? "kill" : "idle");
+  const spinLabel = loop.liveMode === false ? "Paper" : !snap ? "Live" : pill.key === "run" ? "Live" : pill.label;
+  setText("spin-label", spinLabel);
+  const addr = walletAddress(snap);
+  const href = "https://solscan.io/account/" + addr;
+  const link = $("solscan");
+  if (link) link.href = href;
+  const foot = $("foot-wallet");
+  if (foot) {
+    foot.href = href;
+    foot.textContent = shortAddr(addr) + " on Solscan";
+  }
+  paintBalance(snap);
+  updateSyncNote();
+}
+
+function paintStats(snap) {
+  const checks = snap.checks;
+  const passed = checks.filter((c) => {
+    const v = String(c.verdict || "").toUpperCase();
+    return v === "BUY" || v === "PASS";
+  }).length;
+  const blocked = checks.length - passed;
+  const open = snap.openPositions.length;
+  const endpoints = snap.rpc.endpoints || [];
+  const healthy = endpoints.filter((ep) => ep && !ep.cooling).length;
+  setText("st-scanned", formatInt(checks.length));
+  setText("st-passed", formatInt(passed));
+  const passedEl = $("st-passed");
+  if (passedEl) passedEl.className = "stat-v" + (passed > 0 ? " ok" : "");
+  setText("st-blocked", formatInt(blocked));
+  const blockedEl = $("st-blocked");
+  if (blockedEl) blockedEl.className = "stat-v" + (blocked > 0 ? " bad" : "");
+  setText("st-open", formatInt(open));
+  const openEl = $("st-open");
+  if (openEl) openEl.className = "stat-v" + (open > 0 ? " hot" : "");
+  const rpc = $("st-rpc");
+  if (rpc) {
+    rpc.textContent = endpoints.length ? healthy + "/" + endpoints.length : "—";
+    rpc.className = "stat-v " + (!endpoints.length ? "" : healthy === endpoints.length ? "ok" : healthy === 0 ? "bad" : "");
+  }
+  const primary = endpoints.find((ep) => ep.host && ep.host === snap.rpc.primary);
+  const lat = primary ? toNum(primary.latencyMs) : null;
+  setText("st-rpc-sub", lat != null && lat >= 0 ? formatLatency(lat) : "");
+  const alt = $("wheel-alt");
+  if (alt) {
+    const tokens = checks.slice(0, 12).map((c) => "$" + (c.symbol || "?") + " " + (c.verdict || "")).join(", ");
+    alt.textContent = "Grok Wheel. Modules: " + MODULES.map((m) => m.id).join(", ") + ". Scanned tokens: " + (tokens || "none") + ".";
+  }
+}
+
+function renderOnePosition(row) {
+  const entry = pick(row, ["entry", "entryUsd", "entryPrice", "entrySol"]);
+  const current = pick(row, ["current", "currentUsd", "mark", "price"]);
+  const pnlPct = toNum(pick(row, ["pnlPct", "pnlPercent", "unrealizedPct"]));
+  const pnlUsd = toNum(pick(row, ["pnlUsd", "unrealizedUsd", "pnl"]));
+  const held = formatHeld(pick(row, ["held", "heldFor", "hold", "age"]));
+  const next = pick(row, ["nextExit", "next", "exitPlan"]) || "—";
+  let bar = "";
+  if (pnlPct != null) {
+    const clamped = Math.max(-30, Math.min(80, pnlPct));
+    const width = ((clamped + 30) / 110) * 100;
+    bar = '<div class="bar" role="meter" aria-label="Unrealized result between the −30% stop and the +80% take-profit" aria-valuemin="-30" aria-valuemax="80" aria-valuenow="' + esc(String(pnlPct)) + '"><span style="width:' + width.toFixed(1) + '%"></span></div>' +
+      '<div class="bar-scale"><span>−30% stop</span><span>+80% take</span></div>';
+  }
+  const pnlTxt = esc(formatPct(pnlPct, true)) + (pnlUsd == null ? "" : " · " + esc(formatUsd(pnlUsd, true)));
+  return '<div class="pos-one"><div class="pos-sym">' + symbolCell(row) + "</div>" +
+    '<div class="pos-grid">' +
+      '<span class="k">Entry</span><span class="mono">' + esc(formatPx(entry)) + "</span>" +
+      '<span class="k">Now</span><span class="mono ' + pnlClass(pnlPct) + '">' + esc(formatPx(current)) + "</span>" +
+      '<span class="k">P&amp;L</span><span class="mono ' + pnlClass(pnlPct) + '">' + pnlTxt + "</span>" +
+      '<span class="k">Held</span><span>' + esc(held) + "</span>" +
+      '<span class="k">Next exit</span><span>' + esc(next) + "</span>" +
+    "</div>" + bar + "</div>";
+}
+
+function paintVerdict(snap) {
+  const check = latestCheck(snap);
+  const badge = $("verdict-badge");
+  const raw = check ? String(check.verdict || "").toUpperCase() : "";
+  let cls = "scanning";
+  let label = "SCANNING";
+  if (!check) {
+    cls = "scanning";
+    label = "SCANNING";
+  } else if (raw === "BUY" || raw === "PASS") {
+    cls = "buy";
+    label = raw;
+  } else if (raw === "SELL") {
+    cls = "sell";
+    label = "SELL";
+  } else if (raw === "SKIP" || raw === "REJECT" || raw === "BLOCK" || raw === "FAIL") {
+    cls = "block";
+    label = "BLOCK";
+  } else if (raw) {
+    cls = "scanning";
+    label = raw;
+  }
+  if (badge) {
+    badge.className = "verdict " + cls;
+    badge.textContent = label;
+  }
+  const sym = check ? pick(check, ["symbol", "ticker", "name"]) || "—" : "—";
+  setText("verdict-ticker", check ? "$" + String(sym).toUpperCase() : "—");
+  const sub = [];
+  if (check) {
+    if (label !== raw && raw) sub.push(raw);
+    if (check.reason) sub.push(humanize(check.reason));
+    if (check.timeIst) sub.push(check.timeIst + " IST");
+    if (check.mode) sub.push(String(check.mode));
+  } else {
+    sub.push(snap.loop && snap.loop.running ? "Waiting for the next door check" : "Loop is stopped");
+  }
+  setText("verdict-sub", sub.join(" · "));
+  const note = $("verdict-note");
+  if (note) {
+    const lead = String((snap.notice && snap.notice.lead) || "").trim();
+    note.textContent = lead;
+    note.hidden = !lead;
+  }
+  const card = $("positions");
+  const body = $("position-body");
+  const rows = snap.openPositions;
+  if (card) card.classList.toggle("hot", rows.length > 0);
+  if (body) {
+    body.innerHTML = rows.length
+      ? rows.map(renderOnePosition).join("")
+      : '<p class="flat-msg">Flat — waiting for setups...</p>';
+  }
+
+  const sol = displayedSol(snap);
+  const price = displayedPrice(snap);
+  const open = rows.length;
+  const maxOpen = toNum(snap.limits.maxOpen);
+  const entries = toNum(snap.limits.entriesToday);
+  const maxEntries = toNum(snap.limits.maxEntriesPerDay);
+  const used = toNum(snap.pnl.dailyLossUsedUsd) || 0;
+  const cap = toNum(snap.pnl.dailyLossCapUsd);
+  const capN = cap === null ? 50 : cap;
+  const tickets = ticketCount(snap, sol, price);
+  const primary = snap.rpc.primary || "—";
+  const pill = loopStatus(snap.loop || {});
+  setText("m-tickets", formatInt(tickets));
+  setText("m-loss", formatUsd(used) + " / " + formatCap(capN));
+  setText("m-open", formatInt(open) + " / " + (maxOpen === null ? "—" : formatInt(maxOpen)));
+  setText("m-entries", (entries === null ? "—" : formatInt(entries)) + " / " + (maxEntries === null ? "—" : formatInt(maxEntries)));
+  const rpcEl = $("m-rpc");
+  if (rpcEl) {
+    rpcEl.textContent = primary;
+    rpcEl.title = primary;
+  }
+  const loopEl = $("m-loop");
+  if (loopEl) {
+    loopEl.textContent = pill.label;
+    loopEl.className = "loop-" + pill.key;
+  }
+}
+
+function buildLog(snap) {
+  const rows = [];
+  snap.checks.forEach((c) => {
+    const verdict = String(c.verdict || "").toUpperCase();
+    let tag = "EVAL";
+    if (verdict === "BUY" || verdict === "PASS") tag = "BUY";
+    else if (verdict === "SELL") tag = "SELL";
+    else if (verdict === "SKIP" || verdict === "REJECT" || verdict === "BLOCK" || verdict === "FAIL") tag = "BLOCK";
+    const sym = pick(c, ["symbol", "ticker", "name"]) || "—";
+    const bits = ["$" + String(sym).toUpperCase()];
+    if (c.mode) bits.push(String(c.mode).toLowerCase());
+    const reason = humanize(c.reason || "");
+    if (reason && reason !== "—") bits.push(reason);
+    const liq = toNum(c.liqUsd);
+    if (liq !== null) bits.push("liq " + formatCompactUsd(liq));
+    rows.push({
+      t: parseClock(c.timeIst),
+      time: clockLabel(c.timeIst),
+      rawTime: c.timeIst || "—",
+      tag,
+      msg: bits.join(" · "),
+    });
+  });
+  snap.events.forEach((ev) => {
+    const tone = toneName(ev.tone);
+    const tag = tone === "ok" ? "OK" : tone === "warn" || tone === "bad" ? "WARN" : "EVAL";
+    rows.push({
+      t: parseClock(ev.timeIst),
+      time: clockLabel(ev.timeIst),
+      rawTime: ev.timeIst || "—",
+      tag,
+      msg: ev.message || "",
+    });
+  });
+  rows.sort((a, b) => {
+    if (a.t == null && b.t == null) return 0;
+    if (a.t == null) return 1;
+    if (b.t == null) return -1;
+    return b.t - a.t;
+  });
+  return rows;
+}
+
+function paintLog(snap) {
+  const el = $("log");
+  if (!el) return;
+  const top = el.scrollTop;
+  const rows = buildLog(snap);
+  setText("log-count", rows.length + (rows.length === 1 ? " line" : " lines"));
+  if (!rows.length) {
+    el.innerHTML = '<div class="tail-row"><span class="tail-msg">No desk events in this snapshot.</span></div>';
+    return;
+  }
+  el.innerHTML = rows.map((row, i) => {
+    const opacity = rows.length <= 1 ? 1 : 1 - (i / (rows.length - 1)) * 0.55;
+    return '<div class="tail-row" style="opacity:' + opacity.toFixed(3) + '" title="' + esc(row.rawTime + " · " + row.msg) + '">' +
+      "<time>" + esc(row.time) + "</time>" +
+      '<span class="tag ' + esc(row.tag.toLowerCase()) + '">' + esc(row.tag) + "</span>" +
+      '<span class="tail-msg">' + esc(row.msg) + "</span></div>";
+  }).join("");
+  el.scrollTop = top;
 }
 
 function renderNotice(snap) {
@@ -596,163 +1045,21 @@ function renderNotice(snap) {
   if (!text) return "";
   const tone = toneName(snap.notice.tone);
   const lead = String(snap.notice.lead || "").trim();
-  return (
-    '<div class="banner ' + tone + '" role="status">' +
-      '<span class="mark-dot" aria-hidden="true"></span>' +
-      "<div>" +
-        (lead ? '<strong class="lead">' + esc(lead) + "</strong>" : "") +
-        "<p>" + esc(text) + "</p>" +
-      "</div>" +
-    "</div>"
-  );
+  return '<div class="banner ' + tone + '" role="status"><span class="mark-dot" aria-hidden="true"></span><div>' +
+    (lead ? '<strong class="lead">' + esc(lead) + "</strong>" : "") +
+    "<p>" + esc(text) + "</p></div></div>";
 }
 
-function renderKpis(snap) {
-  const sol = displayedSol(snap);
-  const price = displayedPrice(snap);
-  const usd = displayedUsd(snap, sol, price);
-  const live = state.chain.balanceOk;
-  const liveTitle = live
-    ? "Balance from " + (state.chain.host || "public RPC") + (state.chain.priceOk ? "" : ". USD uses the snapshot SOL price.")
-    : "Public balance call unavailable. Showing the snapshot.";
-  const addr = walletAddress(snap);
-  const open = snap.openPositions.length;
-  const maxOpen = toNum(snap.limits.maxOpen);
-  const entries = toNum(snap.limits.entriesToday);
-  const maxEntries = toNum(snap.limits.maxEntriesPerDay);
-  const realized = toNum(snap.pnl.realizedTodayUsd) || 0;
-  const used = toNum(snap.pnl.dailyLossUsedUsd) || 0;
-  const cap = toNum(snap.pnl.dailyLossCapUsd);
-  const capN = cap === null ? 50 : cap;
-  const usedPct = capN > 0 ? Math.max(0, Math.min(100, (used / capN) * 100)) : 0;
-  const meterClass = usedPct >= 80 ? "hot" : "";
-  const unreal = toNum(snap.pnl.unrealizedUsd);
-  const fee = toNum(snap.wallet.feeReserveSol);
-  const reserve = fee === null ? FEE_RESERVE_DEFAULT : fee;
-  const tickets = ticketCount(snap, sol, price);
-  const ticketSol = price && price > 0 ? TICKET_USD / price : toNum(snap.wallet.ticketSol);
-  const endpoints = Array.isArray(snap.rpc.endpoints) ? snap.rpc.endpoints : [];
-  const healthy = endpoints.filter((ep) => ep && !ep.cooling).length;
-  const primary = snap.rpc.primary || "—";
-  const slot = snap.rpc.slot;
-
-  const entryLine = entries !== null && maxEntries !== null
-    ? esc(formatInt(entries)) + " of " + esc(formatInt(maxEntries)) + " entries today"
-    : "Entries today unavailable";
-
-  return (
-    '<section class="kpis" aria-label="Headline figures">' +
-      '<article class="kpi" id="kpi-wallet">' +
-        '<div class="kpi-top"><span class="kpi-label">Wallet Balance</span>' +
-          '<span id="live-tag" class="live' + (live ? "" : " is-stale") + '" title="' + esc(liveTitle) + '">' +
-            '<span class="dot"></span>' + (live ? "Live on-chain" : "Snapshot") +
-          "</span></div>" +
-        '<div class="kpi-value">' + esc(formatSol(sol)) + " <span class=\"den\">SOL</span></div>" +
-        '<div class="kpi-sub">' + esc(formatUsd(usd)) + (Number.isFinite(price) ? " · SOL " + esc(formatUsd(price)) : "") + "</div>" +
-        '<a class="addr" href="https://solscan.io/account/' + addr + '" target="_blank" rel="noopener noreferrer" title="' + esc(addr) + '">' + esc(shortAddr(addr)) + "</a>" +
-      "</article>" +
-      '<article class="kpi" id="kpi-positions">' +
-        '<div class="kpi-label">Open Positions</div>' +
-        '<div class="kpi-value"><span>' + esc(formatInt(open)) + '</span><span class="den"> / ' + esc(maxOpen === null ? "—" : formatInt(maxOpen)) + "</span></div>" +
-        '<div class="kpi-sub">' + entryLine + "</div>" +
-      "</article>" +
-      '<article class="kpi" id="kpi-pnl">' +
-        '<div class="kpi-label">Today\'s Realized P&amp;L</div>' +
-        '<div class="kpi-value ' + pnlClass(realized) + '">' + esc(formatUsd(realized, true)) + "</div>" +
-        '<div class="meter ' + meterClass + '" role="meter" aria-label="Daily loss cap" aria-valuemin="0" aria-valuemax="' + esc(String(capN)) + '" aria-valuenow="' + esc(String(used)) + '"><span style="width:' + usedPct.toFixed(1) + '%"></span></div>' +
-        '<div class="kpi-sub">' + esc(formatUsd(used)) + " / " + esc(formatCap(capN)) + " daily loss</div>" +
-        (unreal ? '<div class="kpi-sub">Unrealized ' + esc(formatUsd(unreal, true)) + "</div>" : "") +
-      "</article>" +
-      '<article class="kpi" id="kpi-tickets">' +
-        '<div class="kpi-label">Tickets Affordable</div>' +
-        '<div class="kpi-value">' + esc(formatInt(tickets)) + "</div>" +
-        '<div class="kpi-sub">$' + TICKET_USD + " ticket" + (ticketSol ? " · " + esc(ticketSol.toLocaleString("en-US", { maximumFractionDigits: 3 })) + " SOL" : "") + "</div>" +
-        '<div class="kpi-sub">' + esc(reserve.toLocaleString("en-US", { maximumFractionDigits: 3 })) + " SOL fee reserve</div>" +
-      "</article>" +
-      '<article class="kpi" id="kpi-rpc">' +
-        '<div class="kpi-label">RPC Pool</div>' +
-        '<div class="kpi-value">' + (endpoints.length ? esc(healthy + "/" + endpoints.length) : "—") + "</div>" +
-        '<div class="kpi-sub host">' + esc(primary) + "</div>" +
-        '<div class="kpi-sub">' + (endpoints.length ? esc(String(healthy)) + " healthy · " : "") + "slot " + esc(formatInt(slot)) + "</div>" +
-      "</article>" +
-    "</section>"
-  );
-}
-
-function renderPositions(snap) {
-  const rows = snap.openPositions;
-  let body;
-  if (!rows.length) {
-    body = '<div class="empty" id="positions-empty"><span class="dot" aria-hidden="true"></span><p>Scanning for setups — no open positions</p></div>';
-  } else {
-    const trs = rows.map((row) => {
-      const entry = pick(row, ["entry", "entryUsd", "entryPrice", "entrySol"]);
-      const current = pick(row, ["current", "currentUsd", "mark", "price"]);
-      const pnlPct = toNum(pick(row, ["pnlPct", "pnlPercent", "unrealizedPct"]));
-      const pnlUsd = toNum(pick(row, ["pnlUsd", "unrealizedUsd", "pnl"]));
-      const held = formatHeld(pick(row, ["held", "heldFor", "hold", "age"]));
-      const next = pick(row, ["nextExit", "next", "exitPlan"]) || "—";
-      return (
-        "<tr>" +
-          "<td>" + symbolCell(row) + "</td>" +
-          '<td class="num">' + esc(formatPx(entry)) + "</td>" +
-          '<td class="num">' + esc(formatPx(current)) + "</td>" +
-          '<td class="num ' + pnlClass(pnlPct) + '">' + esc(formatPct(pnlPct, true)) + "</td>" +
-          '<td class="num ' + pnlClass(pnlUsd) + '">' + esc(formatUsd(pnlUsd, true)) + "</td>" +
-          "<td>" + esc(held) + "</td>" +
-          "<td>" + esc(next) + "</td>" +
-        "</tr>"
-      );
-    }).join("");
-    body =
-      '<div class="table-scroll"><table class="grid">' +
-        "<thead><tr>" +
-          "<th>Symbol</th><th class=\"num\">Entry</th><th class=\"num\">Current</th>" +
-          "<th class=\"num\">P&amp;L %</th><th class=\"num\">P&amp;L $</th><th>Held</th><th>Next Exit</th>" +
-        "</tr></thead><tbody>" + trs + "</tbody></table></div>";
+function paintNotice(snap) {
+  const el = $("notice");
+  if (!el) return;
+  if (!snap) {
+    el.innerHTML = state.snapError
+      ? '<div class="banner bad" role="alert"><span class="mark-dot"></span><div><strong class="lead">Snapshot unavailable</strong><p>' + esc(state.snapError) + "</p></div></div>"
+      : "";
+    return;
   }
-  return (
-    '<section class="card" id="positions">' +
-      '<div class="card-h"><h2>Open Positions</h2><span class="meta">' + esc(String(rows.length)) + " open</span></div>" +
-      body +
-    "</section>"
-  );
-}
-
-function renderClosed(snap) {
-  const rows = snap.closedTrades;
-  if (!rows.length) return "";
-  const trs = rows.map((row) => {
-    const when = pick(row, ["closedIst", "timeIst", "closed", "exitTime"]) || "—";
-    const entry = pick(row, ["entry", "entryUsd", "entryPrice"]);
-    const exit = pick(row, ["exit", "exitUsd", "exitPrice"]);
-    const pnlPct = toNum(pick(row, ["pnlPct", "pnlPercent"]));
-    const pnlUsd = toNum(pick(row, ["pnlUsd", "pnl"]));
-    const held = formatHeld(pick(row, ["held", "heldFor", "hold"]));
-    const reason = humanize(pick(row, ["reason", "exitReason"]) || "—");
-    return (
-      "<tr>" +
-        "<td>" + symbolCell(row) + "</td>" +
-        "<td>" + esc(when) + "</td>" +
-        '<td class="num">' + esc(formatPx(entry)) + "</td>" +
-        '<td class="num">' + esc(formatPx(exit)) + "</td>" +
-        '<td class="num ' + pnlClass(pnlPct) + '">' + esc(formatPct(pnlPct, true)) + "</td>" +
-        '<td class="num ' + pnlClass(pnlUsd) + '">' + esc(formatUsd(pnlUsd, true)) + "</td>" +
-        "<td>" + esc(held) + "</td>" +
-        "<td>" + esc(reason) + "</td>" +
-      "</tr>"
-    );
-  }).join("");
-  return (
-    '<section class="card" id="closed">' +
-      '<div class="card-h"><h2>Closed Trades</h2><span class="meta">' + esc(String(rows.length)) + "</span></div>" +
-      '<div class="table-scroll"><table class="grid">' +
-        "<thead><tr>" +
-          "<th>Symbol</th><th>Closed</th><th class=\"num\">Entry</th><th class=\"num\">Exit</th>" +
-          "<th class=\"num\">P&amp;L %</th><th class=\"num\">P&amp;L $</th><th>Held</th><th>Reason</th>" +
-        "</tr></thead><tbody>" + trs + "</tbody></table></div>" +
-    "</section>"
-  );
+  el.innerHTML = renderNotice(snap);
 }
 
 function checkMatches(check, filter) {
@@ -771,7 +1078,10 @@ function renderChecks(snap) {
     const v = String(c.verdict || "").toUpperCase();
     return v === "BUY" || v === "PASS";
   }).length;
-  const visible = checks.filter((c) => checkMatches(c, state.filter));
+  const visible = [];
+  checks.forEach((c, i) => {
+    if (checkMatches(c, state.filter)) visible.push({ c, i });
+  });
   const pills = [
     ["all", "All", counts.all],
     ["live", "Live", counts.live],
@@ -787,7 +1097,7 @@ function renderChecks(snap) {
   } else if (!visible.length) {
     table = '<p class="filter-empty">No ' + esc(state.filter) + " checks in this snapshot.</p>";
   } else {
-    const trs = visible.map((c) => {
+    const trs = visible.map(({ c, i }) => {
       const liq = toNum(c.liqUsd);
       const age = toNum(c.ageMin);
       const lp = toNum(c.lpLockedPct);
@@ -798,42 +1108,29 @@ function renderChecks(snap) {
       const graphHtml = graph !== null && graph >= 0 ? '<span class="subnum">graph ' + esc(formatInt(graph)) + "</span>" : "";
       const reasonRaw = c.reason || "";
       const reasonCls = String(reasonRaw).toLowerCase() === "passed" ? "reason good" : "reason";
-      return (
-        "<tr>" +
-          "<td>" + esc(c.timeIst || "—") + "</td>" +
-          "<td>" + modeBadge(c.mode) + "</td>" +
-          "<td>" + symbolCell(c) + "</td>" +
-          "<td>" + verdictBadge(c.verdict) + "</td>" +
-          '<td class="' + reasonCls + '" title="' + esc(reasonRaw) + '">' + esc(humanize(reasonRaw)) + "</td>" +
-          '<td class="num ' + breach(liq, liq !== null && liq < GATES.minLiq) + '" title="' + esc(formatFullUsd(liq)) + '">' + esc(formatCompactUsd(liq)) + "</td>" +
-          '<td class="num ' + breach(age, age !== null && (age < GATES.minAge || age > GATES.maxAge)) + '" title="' + esc(age === null ? "" : age + " min") + '">' + esc(formatAge(age)) + "</td>" +
-          '<td class="num ' + breach(lp, lp !== null && lp < GATES.minLp) + '">' + esc(formatPctPlain(lp)) + "</td>" +
-          '<td class="num ' + breach(top, top !== null && top > GATES.maxTop10) + '">' + esc(formatPctPlain(top)) + "</td>" +
-          '<td class="num ' + breach(ins, (ins !== null && ins > GATES.maxInsiders) || (graph !== null && graph >= 0 && graph > GATES.maxGraph)) + '"><div class="stacknum"><span>' + esc(insMain) + "</span>" + graphHtml + "</div></td>" +
-        "</tr>"
-      );
+      return '<tr class="check-row" data-check="' + i + '">' +
+        "<td>" + esc(c.timeIst || "—") + "</td>" +
+        "<td>" + modeBadge(c.mode) + "</td>" +
+        "<td>" + symbolCell(c) + "</td>" +
+        "<td>" + verdictBadge(c.verdict) + "</td>" +
+        '<td class="' + reasonCls + '" title="' + esc(reasonRaw) + '">' + esc(humanize(reasonRaw)) + "</td>" +
+        '<td class="num ' + (liq !== null && liq < GATES.minLiq ? "breach" : "") + '" title="' + esc(formatFullUsd(liq)) + '">' + esc(formatCompactUsd(liq)) + "</td>" +
+        '<td class="num ' + (age !== null && (age < GATES.minAge || age > GATES.maxAge) ? "breach" : "") + '" title="' + esc(age === null ? "" : age + " min") + '">' + esc(formatAge(age)) + "</td>" +
+        '<td class="num ' + (lp !== null && lp < GATES.minLp ? "breach" : "") + '">' + esc(formatPctPlain(lp)) + "</td>" +
+        '<td class="num ' + (top !== null && top > GATES.maxTop10 ? "breach" : "") + '">' + esc(formatPctPlain(top)) + "</td>" +
+        '<td class="num ' + ((ins !== null && ins > GATES.maxInsiders) || (graph !== null && graph >= 0 && graph > GATES.maxGraph) ? "breach" : "") + '"><div class="stacknum"><span>' + esc(insMain) + "</span>" + graphHtml + "</div></td>" +
+        "</tr>";
     }).join("");
-    table =
-      '<div class="table-scroll"><table class="grid scanner">' +
-        "<thead><tr>" +
-          "<th>Time (IST)</th><th>Mode</th><th>Symbol</th><th>Verdict</th><th>Reason</th>" +
-          '<th class="num">Liquidity</th><th class="num">Age</th><th class="num">LP lock %</th>' +
-          '<th class="num">Top-10 %</th><th class="num">Insiders</th>' +
-        "</tr></thead><tbody>" + trs + "</tbody></table></div>";
+    table = '<div class="table-scroll"><table class="grid scanner"><thead><tr>' +
+      "<th>Time (IST)</th><th>Mode</th><th>Symbol</th><th>Verdict</th><th>Reason</th>" +
+      '<th class="num">Liquidity</th><th class="num">Age</th><th class="num">LP lock %</th>' +
+      '<th class="num">Top-10 %</th><th class="num">Insiders</th>' +
+      "</tr></thead><tbody>" + trs + "</tbody></table></div>";
   }
-
-  const note = snap.scannerNote
-    ? '<p class="note">' + esc(snap.scannerNote) + "</p>"
-    : "";
-
-  return (
-    '<section class="card" id="scanner">' +
-      '<div class="card-h"><h2>Scanner Door Checks</h2><span class="meta">' + esc(String(passed)) + " of " + esc(String(checks.length)) + " passed</span></div>" +
-      note +
-      '<div class="filters" role="toolbar" aria-label="Filter checks">' + pills + "</div>" +
-      table +
-    "</section>"
-  );
+  const note = snap.scannerNote ? '<p class="note">' + esc(snap.scannerNote) + "</p>" : "";
+  return '<section class="card" id="scanner"><div class="card-h"><h2>Scanner Door Checks</h2><span class="meta">' +
+    esc(String(passed)) + " of " + esc(String(checks.length)) + " passed</span></div>" +
+    note + '<div class="filters" role="toolbar" aria-label="Filter checks">' + pills + "</div>" + table + "</section>";
 }
 
 function renderRules() {
@@ -848,18 +1145,13 @@ function renderRules() {
   const groups = (RULES[state.tab] || []).map((group) => {
     const items = group.items.map((item) =>
       '<div class="rule"><div class="rule-top"><span class="rule-label">' + esc(item.label) + '</span><span class="rule-value">' + esc(item.value) + "</span></div>" +
-      (item.note ? '<p class="rule-note">' + esc(item.note) + "</p>" : "") +
-      "</div>"
+      (item.note ? '<p class="rule-note">' + esc(item.note) + "</p>" : "") + "</div>"
     ).join("");
-    return '<div><h3 class="group-label">' + esc(group.group) + "</h3>" + items + "</div>";
+    return "<div><h3 class=\"group-label\">" + esc(group.group) + "</h3>" + items + "</div>";
   }).join("");
-  return (
-    '<section class="card" id="rules">' +
-      '<div class="card-h"><h2>Active Rules</h2><span class="meta">Desk config</span></div>' +
-      '<div class="tabs" role="tablist">' + tabs + "</div>" +
-      '<div class="rules" id="rule-panel" role="tabpanel" aria-labelledby="tab-' + esc(state.tab) + '">' + groups + "</div>" +
-    "</section>"
-  );
+  return '<section class="card" id="rules"><div class="card-h"><h2>Active Rules</h2><span class="meta">Desk config</span></div>' +
+    '<div class="tabs" role="tablist">' + tabs + "</div>" +
+    '<div class="rules" id="rule-panel" role="tabpanel" aria-labelledby="tab-' + esc(state.tab) + '">' + groups + "</div></section>";
 }
 
 function renderRpc(snap) {
@@ -883,89 +1175,44 @@ function renderRpc(snap) {
         status = "Healthy";
         statusCls = "status-ok";
       }
-      const slow = latency !== null && latency >= 1000 ? " warn" : "";
-      return (
-        "<tr>" +
-          '<td class="host' + (primary ? " primary" : "") + '">' + esc(host) + "</td>" +
-          "<td>" + esc(ep.role || "—") + "</td>" +
-          '<td class="' + statusCls + '">' + status + "</td>" +
-          '<td class="num' + (slow ? " breach" : "") + '">' + esc(formatLatency(latency)) + "</td>" +
-        "</tr>"
-      );
+      const slow = latency !== null && latency >= 1000 ? " breach" : "";
+      return "<tr><td class=\"host" + (primary ? " primary" : "") + "\">" + esc(host) + "</td><td>" + esc(ep.role || "—") +
+        '</td><td class="' + statusCls + '">' + status + '</td><td class="num' + slow + '">' + esc(formatLatency(latency)) + "</td></tr>";
     }).join("");
-    body =
-      '<div class="table-scroll"><table class="grid rpc">' +
-        "<thead><tr><th>Host</th><th>Role</th><th>Status</th><th class=\"num\">Latency</th></tr></thead>" +
-        "<tbody>" + trs + "</tbody></table></div>";
+    body = '<div class="table-scroll"><table class="grid rpc"><thead><tr><th>Host</th><th>Role</th><th>Status</th><th class="num">Latency</th></tr></thead><tbody>' + trs + "</tbody></table></div>";
   }
-  return (
-    '<section class="card" id="rpc">' +
-      '<div class="card-h"><h2>RPC Pool</h2><span class="meta">' + esc(healthy + "/" + endpoints.length) + " ready · slot " + esc(formatInt(slot)) + "</span></div>" +
-      body +
-    "</section>"
-  );
+  return '<section class="card" id="rpc"><div class="card-h"><h2>RPC Pool Health</h2><span class="meta">' +
+    esc(healthy + "/" + endpoints.length) + " ready · slot " + esc(formatInt(slot)) + "</span></div>" + body + "</section>";
 }
 
-function renderEvents(snap) {
-  const events = snap.events;
-  let body;
-  if (!events.length) {
-    body = '<p class="filter-empty">No desk events in this snapshot.</p>';
-  } else {
-    body = '<ol class="log">' + events.map((ev) => {
-      const tone = toneName(ev.tone);
-      return (
-        "<li>" +
-          "<time>" + esc(ev.timeIst || "—") + "</time>" +
-          '<span class="tone ' + tone + '" aria-hidden="true"></span>' +
-          "<p>" + esc(ev.message || "") + "</p>" +
-        "</li>"
-      );
-    }).join("") + "</ol>";
-  }
-  return (
-    '<section class="card" id="events">' +
-      '<div class="card-h"><h2>Desk Event Log</h2><span class="meta">Newest first</span></div>' +
-      body +
-    "</section>"
-  );
+function renderClosed(snap) {
+  const rows = snap.closedTrades;
+  if (!rows.length) return "";
+  const trs = rows.map((row) => {
+    const when = pick(row, ["closedIst", "timeIst", "closed", "exitTime"]) || "—";
+    const entry = pick(row, ["entry", "entryUsd", "entryPrice"]);
+    const exit = pick(row, ["exit", "exitUsd", "exitPrice"]);
+    const pnlPct = toNum(pick(row, ["pnlPct", "pnlPercent"]));
+    const pnlUsd = toNum(pick(row, ["pnlUsd", "pnl"]));
+    const held = formatHeld(pick(row, ["held", "heldFor", "hold"]));
+    const reason = humanize(pick(row, ["reason", "exitReason"]) || "—");
+    return "<tr><td>" + symbolCell(row) + "</td><td>" + esc(when) + '</td><td class="num">' + esc(formatPx(entry)) +
+      '</td><td class="num">' + esc(formatPx(exit)) + '</td><td class="num ' + pnlClass(pnlPct) + '">' + esc(formatPct(pnlPct, true)) +
+      '</td><td class="num ' + pnlClass(pnlUsd) + '">' + esc(formatUsd(pnlUsd, true)) + "</td><td>" + esc(held) + "</td><td>" + esc(reason) + "</td></tr>";
+  }).join("");
+  return '<section class="card" id="closed"><div class="card-h"><h2>Closed Trades</h2><span class="meta">' + esc(String(rows.length)) + "</span></div>" +
+    '<div class="table-scroll"><table class="grid"><thead><tr><th>Symbol</th><th>Closed</th><th class="num">Entry</th><th class="num">Exit</th>' +
+    '<th class="num">P&amp;L %</th><th class="num">P&amp;L $</th><th>Held</th><th>Reason</th></tr></thead><tbody>' + trs + "</tbody></table></div></section>";
 }
 
-function renderMain(snap) {
-  return (
-    renderNotice(snap) +
-    renderKpis(snap) +
-    renderPositions(snap) +
-    renderClosed(snap) +
-    renderChecks(snap) +
-    '<div class="split"><div class="col">' + renderRules() + "</div><div class=\"col\">" +
-      renderRpc(snap) + renderEvents(snap) +
-    "</div></div>"
-  );
-}
-
-function render() {
-  const main = $("main");
-  const scrolls = main
-    ? Array.from(main.querySelectorAll(".table-scroll, .log")).map((el) => ({ x: el.scrollLeft, y: el.scrollTop }))
-    : [];
+function paintDeep(snap) {
+  const main = $("deep");
+  if (!main) return;
+  const scrolls = Array.from(main.querySelectorAll(".table-scroll")).map((el) => ({ x: el.scrollLeft, y: el.scrollTop }));
   const active = document.activeElement;
   const focusKey = active && active.dataset ? (active.dataset.filter || active.dataset.tab || "") : "";
-
-  renderHeader(state.snap);
-  updateSyncNote();
-  if (!main) return;
-
-  if (!state.snap) {
-    main.innerHTML = state.snapError
-      ? '<div class="banner bad" role="alert"><span class="mark-dot"></span><div><strong class="lead">Snapshot unavailable</strong><p>' + esc(state.snapError) + "</p></div></div>"
-      : '<p class="loading">Loading desk…</p>';
-    return;
-  }
-
-  main.innerHTML = renderMain(state.snap);
-  const nextScrolls = main.querySelectorAll(".table-scroll, .log");
-  nextScrolls.forEach((el, i) => {
+  main.innerHTML = renderChecks(snap) + '<div class="split"><div class="col">' + renderRules() + '</div><div class="col">' + renderRpc(snap) + "</div></div>" + renderClosed(snap);
+  main.querySelectorAll(".table-scroll").forEach((el, i) => {
     if (!scrolls[i]) return;
     el.scrollLeft = scrolls[i].x;
     el.scrollTop = scrolls[i].y;
@@ -976,12 +1223,880 @@ function render() {
   }
 }
 
+function detailShell(title, rows, note) {
+  const grid = rows.map((pair) => "<span>" + esc(pair[0]) + "</span><span>" + esc(pair[1]) + "</span>").join("");
+  return '<div class="detail-top"><div class="detail-sym">' + esc(title) + "</div></div>" +
+    '<div class="detail-grid">' + grid + "</div>" +
+    '<p class="detail-note">' + esc(note) + "</p>";
+}
+
+function renderCheckDetail(c) {
+  const sym = String(pick(c, ["symbol", "ticker", "name"]) || "—").toUpperCase();
+  const ins = toNum(c.insiders);
+  const graph = toNum(c.graphInsiders);
+  return detailShell("$" + sym, [
+    ["Verdict", String(c.verdict || "—").toUpperCase()],
+    ["Mode", String(c.mode || "—")],
+    ["Reason", humanize(c.reason)],
+    ["Time", (c.timeIst || "—") + " IST"],
+    ["Liquidity", formatCompactUsd(c.liqUsd)],
+    ["Age", formatAge(c.ageMin)],
+    ["LP locked", formatPctPlain(c.lpLockedPct)],
+    ["Top 10", formatPctPlain(c.top10Pct)],
+    ["Insiders", ins === null || ins < 0 ? "—" : formatInt(ins)],
+    ["Graph", graph === null || graph < 0 ? "—" : formatInt(graph)],
+  ], "No public 1m candle feed for this mint. Figures are the door check from the snapshot.");
+}
+
+function renderPosDetail(row) {
+  const sym = String(pick(row, ["symbol", "ticker", "name"]) || "—").toUpperCase();
+  const entry = pick(row, ["entry", "entryUsd", "entryPrice", "entrySol"]);
+  const current = pick(row, ["current", "currentUsd", "mark", "price"]);
+  const pnlPct = toNum(pick(row, ["pnlPct", "pnlPercent", "unrealizedPct"]));
+  const pnlUsd = toNum(pick(row, ["pnlUsd", "unrealizedUsd", "pnl"]));
+  const held = formatHeld(pick(row, ["held", "heldFor", "hold", "age"]));
+  const next = pick(row, ["nextExit", "next", "exitPlan"]) || "—";
+  return detailShell("$" + sym, [
+    ["Entry", formatPx(entry)],
+    ["Now", formatPx(current)],
+    ["P&L %", formatPct(pnlPct, true)],
+    ["P&L $", formatUsd(pnlUsd, true)],
+    ["Held", held],
+    ["Next exit", String(next)],
+  ], "No public 1m candle feed for this mint. Prices are the open position in the snapshot.");
+}
+
+function chartSubject() {
+  if (state.tape === "sol") return { kind: "sol" };
+  if (state.focus) return { kind: "check", check: state.focus };
+  const pos = state.snap && state.snap.openPositions[0];
+  if (pos) return { kind: "pos", row: pos };
+  return { kind: "sol" };
+}
+
+function paintChart() {
+  const subject = chartSubject();
+  const canvas = $("chart");
+  const detail = $("chart-detail");
+  const empty = $("chart-empty");
+  const sw = $("chart-switch");
+  const open = state.snap ? state.snap.openPositions.length : 0;
+  const mkt = $("mkt-state");
+  if (mkt) {
+    mkt.textContent = open ? "HOLDING" : "FLAT";
+    mkt.className = "mkt-state " + (open ? "hold" : "flat");
+  }
+  if (sw) {
+    if (subject.kind === "sol" && open && state.tape === "sol") {
+      sw.hidden = false;
+      sw.textContent = "Position";
+      sw.dataset.mode = "desk";
+    } else if (subject.kind !== "sol") {
+      sw.hidden = false;
+      sw.textContent = "SOL/USD";
+      sw.dataset.mode = "sol";
+    } else {
+      sw.hidden = true;
+    }
+  }
+  const status = $("chart-status");
+  if (subject.kind === "check") {
+    setText("chart-pair", "$" + String(pick(subject.check, ["symbol", "ticker", "name"]) || "—").toUpperCase());
+    setText("chart-tf", "Door check");
+    setText("chart-last", "—");
+    const lastEl = $("chart-last");
+    if (lastEl) lastEl.className = "last";
+    const chgEl = $("chart-chg");
+    if (chgEl) {
+      chgEl.textContent = String(subject.check.verdict || "—").toUpperCase();
+      chgEl.className = "chg flat";
+      chgEl.title = "Scanner verdict from the snapshot. This is not a price change.";
+    }
+    if (detail) {
+      detail.hidden = false;
+      detail.innerHTML = renderCheckDetail(subject.check);
+    }
+    if (canvas) canvas.style.visibility = "hidden";
+    if (empty) empty.hidden = true;
+    if (status) {
+      status.textContent = "Snapshot door check · no candle series for this mint";
+      status.title = "";
+    }
+    return;
+  }
+  if (subject.kind === "pos") {
+    setText("chart-pair", "$" + String(pick(subject.row, ["symbol", "ticker", "name"]) || "—").toUpperCase());
+    setText("chart-tf", "Position");
+    const cur = toNum(pick(subject.row, ["current", "currentUsd", "mark", "price"]));
+    const pnl = toNum(pick(subject.row, ["pnlPct", "pnlPercent", "unrealizedPct"]));
+    const lastEl = $("chart-last");
+    if (lastEl) {
+      lastEl.textContent = formatPx(pick(subject.row, ["current", "currentUsd", "mark", "price"]));
+      lastEl.className = "last " + (pnl > 0 ? "up" : pnl < 0 ? "down" : "");
+    }
+    const chgEl = $("chart-chg");
+    if (chgEl) {
+      chgEl.textContent = formatPct(pnl, true);
+      chgEl.className = "chg " + (pnl > 0 ? "up" : pnl < 0 ? "down" : "flat");
+      chgEl.title = "Unrealized P&L from the snapshot";
+    }
+    if (detail) {
+      detail.hidden = false;
+      detail.innerHTML = renderPosDetail(subject.row);
+    }
+    if (canvas) canvas.style.visibility = "hidden";
+    if (empty) empty.hidden = true;
+    if (status) status.textContent = cur == null ? "Open position from the snapshot" : "Open position from the snapshot";
+    return;
+  }
+
+  if (detail) {
+    detail.hidden = true;
+    detail.innerHTML = "";
+  }
+  if (canvas) canvas.style.visibility = "visible";
+  setText("chart-pair", "SOL/USD");
+  const meta = state.candleMeta;
+  setText("chart-tf", (meta ? meta.interval : "1m") + " · " + (meta ? meta.source : "SPOT"));
+  const candles = state.candles || [];
+  const lastEl = $("chart-last");
+  const chgEl = $("chart-chg");
+  if (candles.length >= 2) {
+    const last = candles[candles.length - 1].c;
+    const openPx = candles[0].o;
+    const chg = openPx ? ((last - openPx) / openPx) * 100 : null;
+    if (lastEl) {
+      lastEl.textContent = formatUsd(last);
+      lastEl.className = "last " + (chg > 0 ? "up" : chg < 0 ? "down" : "");
+    }
+    if (chgEl) {
+      chgEl.textContent = formatPct(chg, true);
+      chgEl.className = "chg " + (chg > 0 ? "up" : chg < 0 ? "down" : "flat");
+      chgEl.title = "Change from the first loaded candle's open to the last close";
+    }
+  } else if (state.chain.priceOk) {
+    if (lastEl) {
+      lastEl.textContent = formatUsd(state.chain.price);
+      lastEl.className = "last";
+    }
+    if (chgEl) {
+      chgEl.textContent = "—";
+      chgEl.className = "chg flat";
+      chgEl.title = "Spot price only. No candle window is loaded, so no change is shown.";
+    }
+  } else {
+    if (lastEl) {
+      lastEl.textContent = "—";
+      lastEl.className = "last";
+    }
+    if (chgEl) {
+      chgEl.textContent = "—";
+      chgEl.className = "chg flat";
+      chgEl.title = "";
+    }
+  }
+  if (empty) {
+    const show = !candles.length && !!state.candleError;
+    empty.hidden = !show;
+    empty.textContent = show ? state.candleError : "";
+  }
+  if (status) {
+    if (!candles.length && !state.candleError) status.textContent = "Fetching public candles…";
+    else if (!candles.length && state.candleError) status.textContent = "Public candle feeds did not respond";
+    else {
+      status.textContent = meta.source + " · " + meta.symbol + " · " + meta.interval + " · " + candles.length + " bars" + (state.candleStale ? " · last refresh failed" : "");
+      status.title = meta.host || "";
+    }
+  }
+  drawChart();
+}
+
+function emaSeries(values, period) {
+  const out = new Array(values.length).fill(null);
+  if (values.length < period) return out;
+  const k = 2 / (period + 1);
+  let sum = 0;
+  for (let i = 0; i < period; i++) sum += values[i];
+  let prev = sum / period;
+  out[period - 1] = prev;
+  for (let i = period; i < values.length; i++) {
+    prev = values[i] * k + prev * (1 - k);
+    out[i] = prev;
+  }
+  return out;
+}
+
+function fitCanvas(canvas) {
+  const rect = canvas.getBoundingClientRect();
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.max(1, rect.width);
+  const h = Math.max(1, rect.height);
+  const pw = Math.round(w * dpr);
+  const ph = Math.round(h * dpr);
+  if (canvas.width !== pw || canvas.height !== ph) {
+    canvas.width = pw;
+    canvas.height = ph;
+  }
+  const ctx = canvas.getContext("2d");
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  const radius = Math.max(0, Math.min(r, w / 2, h / 2));
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.arcTo(x + w, y, x + w, y + h, radius);
+  ctx.arcTo(x + w, y + h, x, y + h, radius);
+  ctx.arcTo(x, y + h, x, y, radius);
+  ctx.arcTo(x, y, x + w, y, radius);
+  ctx.closePath();
+}
+
+function drawChart() {
+  const canvas = $("chart");
+  if (!canvas || canvas.style.visibility === "hidden") return;
+  const { ctx, w, h } = fitCanvas(canvas);
+  ctx.clearRect(0, 0, w, h);
+  const candles = state.candles || [];
+  if (candles.length < 2 || w < 40 || h < 40) return;
+
+  const vols = candles.some((c) => c.v > 0);
+  const padL = 8;
+  const padR = 66;
+  const padT = 16;
+  const padB = 18;
+  const gap = 8;
+  const volH = vols ? Math.max(28, Math.round(h * 0.16)) : 0;
+  const plotBottom = h - padB - (vols ? volH + gap : 0);
+  const plotTop = padT;
+  const plotH = Math.max(10, plotBottom - plotTop);
+  const plotW = Math.max(10, w - padL - padR);
+  let hi = -Infinity;
+  let lo = Infinity;
+  let maxV = 0;
+  candles.forEach((c) => {
+    if (c.h > hi) hi = c.h;
+    if (c.l < lo) lo = c.l;
+    if (c.v > maxV) maxV = c.v;
+  });
+  const span = hi - lo || Math.abs(hi) * 0.002 || 1;
+  hi += span * 0.1;
+  lo -= span * 0.08;
+  const yOf = (p) => plotTop + ((hi - p) / (hi - lo)) * plotH;
+  const n = candles.length;
+  const slot = plotW / n;
+
+  ctx.font = "10px JetBrains Mono, ui-monospace, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "middle";
+  ctx.setLineDash([]);
+  for (let i = 0; i < 4; i++) {
+    const p = lo + ((hi - lo) * i) / 3;
+    const y = yOf(p);
+    ctx.strokeStyle = "rgba(255,255,255,0.05)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+    ctx.fillStyle = "#7e8796";
+    ctx.fillText(formatAxis(p), w - 6, y);
+  }
+
+  const levels = [
+    { p: candles.reduce((m, c) => Math.max(m, c.h), -Infinity), label: "HIGH", color: "rgba(0,255,102,0.7)" },
+    { p: candles.reduce((m, c) => Math.min(m, c.l), Infinity), label: "LOW", color: "rgba(255,59,92,0.7)" },
+    { p: candles[0].o, label: "OPEN", color: "rgba(0,229,255,0.65)" },
+  ];
+  ctx.font = "9px JetBrains Mono, ui-monospace, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  levels.forEach((lv) => {
+    const y = yOf(lv.p);
+    if (y < plotTop + 8 || y > plotBottom - 4) return;
+    ctx.setLineDash([3, 4]);
+    ctx.strokeStyle = lv.color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = lv.color;
+    ctx.fillText(lv.label, padL + 4, y - 2);
+  });
+
+  candles.forEach((c, i) => {
+    const x = padL + slot * i + slot / 2;
+    const up = c.c >= c.o;
+    const color = up ? "#00ff66" : "#ff3b5c";
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x, yOf(c.h));
+    ctx.lineTo(x, yOf(c.l));
+    ctx.stroke();
+    const y1 = yOf(Math.max(c.o, c.c));
+    const y2 = yOf(Math.min(c.o, c.c));
+    const bw = Math.max(1.5, Math.min(9, slot * 0.62));
+    ctx.globalAlpha = 0.95;
+    ctx.fillRect(x - bw / 2, y1, bw, Math.max(1, y2 - y1));
+    ctx.globalAlpha = 1;
+  });
+
+  drawEma(ctx, emaSeries(candles.map((c) => c.c), 9), "#00e5ff", padL, slot, yOf);
+  drawEma(ctx, emaSeries(candles.map((c) => c.c), 21), "#c6ff4a", padL, slot, yOf);
+
+  ctx.font = "10px JetBrains Mono, ui-monospace, monospace";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillStyle = "#00e5ff";
+  ctx.fillText("EMA 9", padL, 1);
+  ctx.fillStyle = "#c6ff4a";
+  ctx.fillText("EMA 21", padL + 46, 1);
+
+  const last = candles[candles.length - 1];
+  const upLast = last.c >= candles[0].o;
+  const ly = Math.max(plotTop + 8, Math.min(plotBottom - 8, yOf(last.c)));
+  const label = formatAxis(last.c);
+  ctx.font = "600 11px JetBrains Mono, ui-monospace, monospace";
+  const tw = ctx.measureText(label).width + 10;
+  ctx.fillStyle = upLast ? "#00ff66" : "#ff3b5c";
+  roundRectPath(ctx, w - 6 - tw, ly - 8, tw, 16, 3);
+  ctx.fill();
+  ctx.fillStyle = upLast ? "#04140a" : "#ffffff";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, w - 6 - tw / 2, ly + 0.5);
+
+  if (vols && maxV > 0) {
+    const base = h - padB;
+    candles.forEach((c, i) => {
+      const x = padL + slot * i + slot / 2;
+      const bh = (c.v / maxV) * volH;
+      ctx.fillStyle = c.c >= c.o ? "rgba(0,255,102,0.4)" : "rgba(255,59,92,0.42)";
+      const bw = Math.max(1.5, Math.min(9, slot * 0.62));
+      ctx.fillRect(x - bw / 2, base - bh, bw, bh);
+    });
+  }
+
+  ctx.fillStyle = "#7e8796";
+  ctx.font = "10px JetBrains Mono, ui-monospace, monospace";
+  ctx.textAlign = "right";
+  ctx.textBaseline = "alphabetic";
+  ctx.fillText(formatIstClock(candles[0].t) + "–" + formatIstClock(last.t) + " IST", padL + plotW, h - 3);
+
+  if (state.chartHover) {
+    const i = Math.floor((state.chartHover.x - padL) / slot);
+    if (i >= 0 && i < n) {
+      const c = candles[i];
+      const x = padL + slot * i + slot / 2;
+      ctx.save();
+      ctx.strokeStyle = "rgba(255,255,255,0.28)";
+      ctx.setLineDash([2, 3]);
+      ctx.beginPath();
+      ctx.moveTo(x, plotTop);
+      ctx.lineTo(x, vols ? h - padB : plotBottom);
+      ctx.stroke();
+      ctx.restore();
+      const text = "O " + formatAxis(c.o) + "  H " + formatAxis(c.h) + "  L " + formatAxis(c.l) + "  C " + formatAxis(c.c) + (c.v ? "  V " + formatCompact(c.v) : "");
+      ctx.font = "10px JetBrains Mono, ui-monospace, monospace";
+      const pw = ctx.measureText(text).width + 12;
+      const bx = Math.min(padL + 6, w - pw - 8);
+      ctx.fillStyle = "rgba(8,10,15,0.9)";
+      ctx.strokeStyle = "#2a3142";
+      ctx.setLineDash([]);
+      roundRectPath(ctx, bx, plotTop + 4, pw, 16, 3);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = "#e8eef7";
+      ctx.textAlign = "left";
+      ctx.textBaseline = "middle";
+      ctx.fillText(text, bx + 6, plotTop + 12);
+    }
+  }
+}
+
+function drawEma(ctx, series, color, padL, slot, yOf) {
+  ctx.save();
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 1.6;
+  ctx.shadowColor = color;
+  ctx.shadowBlur = 6;
+  ctx.lineJoin = "round";
+  ctx.lineCap = "round";
+  ctx.beginPath();
+  let started = false;
+  series.forEach((v, i) => {
+    if (v == null || !Number.isFinite(v)) return;
+    const x = padL + slot * i + slot / 2;
+    const y = yOf(v);
+    if (!started) {
+      ctx.moveTo(x, y);
+      started = true;
+    } else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawIcon(ctx, name, s) {
+  const u = s * 0.42;
+  ctx.beginPath();
+  if (name === "radar") {
+    ctx.arc(0, 1, u, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.moveTo(-u * 0.55, 1);
+    ctx.arc(0, 1, u * 0.5, Math.PI * 1.15, Math.PI * 1.85);
+    ctx.moveTo(-u, 1);
+    ctx.lineTo(u, 1);
+    ctx.moveTo(0, 1);
+    ctx.lineTo(u * 0.55, -u * 0.45);
+  } else if (name === "shield") {
+    ctx.moveTo(0, -u);
+    ctx.lineTo(u * 0.78, -u * 0.42);
+    ctx.lineTo(u * 0.62, u * 0.28);
+    ctx.quadraticCurveTo(0, u, 0, u);
+    ctx.quadraticCurveTo(0, u, -u * 0.62, u * 0.28);
+    ctx.lineTo(-u * 0.78, -u * 0.42);
+    ctx.closePath();
+  } else if (name === "lock") {
+    ctx.rect(-u * 0.58, -u * 0.02, u * 1.16, u * 0.9);
+    ctx.moveTo(-u * 0.34, -u * 0.02);
+    ctx.arc(0, -u * 0.02, u * 0.34, Math.PI, 0);
+  } else if (name === "bars") {
+    [0.4, 0.85, 0.58, 1].forEach((hh, i) => {
+      const x = -u * 0.9 + i * u * 0.52;
+      ctx.rect(x, u * 0.85 - hh * u * 1.5, u * 0.32, hh * u * 1.5);
+    });
+  } else if (name === "user") {
+    ctx.moveTo(u * 0.32, -u * 0.45);
+    ctx.arc(0, -u * 0.45, u * 0.32, 0, Math.PI * 2);
+    ctx.moveTo(-u * 0.72, u * 0.78);
+    ctx.quadraticCurveTo(0, -u * 0.05, u * 0.72, u * 0.78);
+  } else if (name === "eye") {
+    ctx.moveTo(-u, 0);
+    ctx.quadraticCurveTo(0, -u * 0.72, u, 0);
+    ctx.quadraticCurveTo(0, u * 0.72, -u, 0);
+    ctx.moveTo(u * 0.22, 0);
+    ctx.arc(0, 0, u * 0.22, 0, Math.PI * 2);
+  } else if (name === "hex") {
+    for (let i = 0; i < 6; i++) {
+      const a = -Math.PI / 2 + (i * Math.PI) / 3;
+      const x = Math.cos(a) * u;
+      const y = Math.sin(a) * u * 0.92;
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
+    }
+    ctx.closePath();
+  } else if (name === "waves") {
+    ctx.moveTo(-u, -u * 0.25);
+    ctx.bezierCurveTo(-u * 0.35, -u * 0.85, u * 0.35, u * 0.15, u, -u * 0.25);
+    ctx.moveTo(-u, u * 0.35);
+    ctx.bezierCurveTo(-u * 0.35, -u * 0.25, u * 0.35, u * 0.75, u, u * 0.35);
+  } else if (name === "exit") {
+    ctx.rect(-u * 0.05, -u * 0.72, u * 0.85, u * 1.44);
+    ctx.moveTo(-u * 0.95, 0);
+    ctx.lineTo(-u * 0.05, 0);
+    ctx.moveTo(-u * 0.4, -u * 0.32);
+    ctx.lineTo(-u * 0.95, 0);
+    ctx.lineTo(-u * 0.4, u * 0.32);
+  } else if (name === "bolt") {
+    ctx.moveTo(u * 0.18, -u);
+    ctx.lineTo(-u * 0.42, u * 0.05);
+    ctx.lineTo(0, u * 0.05);
+    ctx.lineTo(-u * 0.18, u);
+    ctx.lineTo(u * 0.5, -u * 0.12);
+    ctx.lineTo(u * 0.05, -u * 0.12);
+    ctx.closePath();
+  }
+  ctx.stroke();
+}
+
+function moduleAngle(index, spin) {
+  return spin + index * ((Math.PI * 2) / MODULES.length);
+}
+
+function drawFace(ctx, r, now) {
+  const breathe = reducedMotion ? 1 : 1 + Math.sin(now / 780) * 0.035;
+  const rr = r * breathe;
+  ctx.save();
+  ctx.shadowColor = "rgba(255,255,255,0.4)";
+  ctx.shadowBlur = 16;
+  ctx.fillStyle = "#f4f7fb";
+  ctx.beginPath();
+  ctx.arc(0, 0, rr, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = "rgba(0, 229, 255, 0.55)";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(0, 0, rr + 8, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = "#0c0e12";
+  ctx.beginPath();
+  ctx.ellipse(-rr * 0.32, -rr * 0.02, rr * 0.15, rr * 0.32, 0, 0, Math.PI * 2);
+  ctx.ellipse(rr * 0.32, -rr * 0.02, rr * 0.15, rr * 0.32, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function hideTip() {
+  const tip = $("tip");
+  if (!tip) return;
+  tip.hidden = true;
+  state.tipKey = "";
+}
+
+function placeTip(key, html, clientX, clientY) {
+  const tip = $("tip");
+  if (!tip) return;
+  if (!key) {
+    hideTip();
+    return;
+  }
+  tip.hidden = false;
+  if (state.tipKey !== key) {
+    state.tipKey = key;
+    tip.innerHTML = html;
+  }
+  const maxX = window.innerWidth - tip.offsetWidth - 12;
+  const maxY = window.innerHeight - tip.offsetHeight - 12;
+  tip.style.left = Math.max(8, Math.min(clientX + 14, maxX)) + "px";
+  tip.style.top = Math.max(8, Math.min(clientY + 14, maxY)) + "px";
+}
+
+function drawWheel(now) {
+  const canvas = $("wheel");
+  if (!canvas) return;
+  const { ctx, w, h } = fitCanvas(canvas);
+  ctx.clearRect(0, 0, w, h);
+  wheelHits = [];
+  if (w < 40 || h < 40) return;
+
+  const cx = w * 0.5;
+  const cy = h * 0.5;
+  const tokens = state.snap ? state.snap.checks.slice(0, 12) : [];
+  ctx.font = "600 10px JetBrains Mono, ui-monospace, monospace";
+  let maxPill = 52;
+  tokens.forEach((c) => {
+    const label = "$" + String(c.symbol || "—").toUpperCase();
+    maxPill = Math.max(maxPill, ctx.measureText(label).width + 12);
+  });
+  const bound = Math.min(cx, cy, w - cx, h - cy) - 2;
+  const rTick = Math.max(96, bound - 1);
+  // Wide upright pills extend inward by half their width when they sit on the
+  // left or right of the ring. Keep the letter nodes inside that clearance.
+  const letterOuter = Math.max(88, Math.min(rTick * 0.58, rTick - maxPill - 12));
+  const letterR = Math.max(12, Math.min(17, letterOuter * 0.115));
+  const rLetter = letterOuter - letterR;
+  const rIcon = Math.max(40, rLetter * 0.6);
+  const iconR = Math.max(8, letterR * 0.68);
+  const rFace = Math.max(16, Math.min(30, rIcon * 0.46));
+  const rToken = letterOuter + 8 + maxPill / 2;
+  const rOuter = rTick - 16;
+  const spin = reducedMotion ? -Math.PI / 2 : (now / 90000) * Math.PI * 2 - Math.PI / 2;
+  const orbit = reducedMotion ? -Math.PI / 3 : (now / 46000) * Math.PI * 2 - Math.PI / 2;
+  const sweep = reducedMotion ? -0.4 : (now / 7000) * Math.PI * 2;
+  const hotIndex = TX_CYCLE[txStep].module;
+
+  if (!reducedMotion) {
+    const slot = Math.floor(now / 1100);
+    if (slot !== lastBeamSlot) {
+      lastBeamSlot = slot;
+      sparks.push({ index: hotIndex, born: now, life: 900 });
+      if (sparks.length > 16) sparks.splice(0, sparks.length - 16);
+    }
+  }
+
+  const glow = ctx.createRadialGradient(cx, cy, rFace, cx, cy, rOuter);
+  glow.addColorStop(0, "rgba(0, 229, 255, 0.06)");
+  glow.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = glow;
+  ctx.beginPath();
+  ctx.arc(cx, cy, rOuter, 0, Math.PI * 2);
+  ctx.fill();
+
+  const rings = [
+    { r: rFace + 16, color: "rgba(255,255,255,0.18)", dash: [1.2, 5] },
+    { r: (rIcon + rLetter) / 2, color: "rgba(0, 229, 255, 0.38)", dash: [2, 7] },
+    { r: Math.max(letterOuter + 4, rTick - 22), color: "rgba(0, 255, 120, 0.32)", dash: [5, 7] },
+  ];
+  rings.forEach((ring) => {
+    ctx.beginPath();
+    ctx.arc(cx, cy, ring.r, 0, Math.PI * 2);
+    ctx.strokeStyle = ring.color;
+    ctx.lineWidth = 1.15;
+    ctx.setLineDash(ring.dash);
+    ctx.stroke();
+  });
+  ctx.setLineDash([]);
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  for (let i = 0; i < 72; i++) {
+    const a = (i / 72) * Math.PI * 2;
+    const inner = rTick - 12;
+    const outer = inner + (i % 6 === 0 ? 9 : 4);
+    ctx.strokeStyle = i % 6 === 0 ? "rgba(0,255,140,0.5)" : "rgba(150,160,180,0.28)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(Math.cos(a) * inner, Math.sin(a) * inner);
+    ctx.lineTo(Math.cos(a) * outer, Math.sin(a) * outer);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  const arcs = [
+    { color: "rgba(0,255,120,0.9)", a0: -0.2, a1: 1.15 },
+    { color: "rgba(255,0,128,0.75)", a0: 2.0, a1: 3.05 },
+    { color: "rgba(0,229,255,0.8)", a0: 3.5, a1: 4.5 },
+  ];
+  const shift = reducedMotion ? 0 : now / 14000;
+  arcs.forEach((arc) => {
+    ctx.save();
+    ctx.strokeStyle = arc.color;
+    ctx.lineWidth = 2;
+    ctx.shadowColor = arc.color;
+    ctx.shadowBlur = 8;
+    ctx.beginPath();
+    ctx.arc(cx, cy, rTick - 2, arc.a0 + shift, arc.a1 + shift);
+    ctx.stroke();
+    ctx.restore();
+  });
+
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.arc(cx, cy, rTick - 4, sweep - 0.7, sweep, false);
+  ctx.closePath();
+  ctx.fillStyle = "rgba(0, 255, 102, 0.12)";
+  ctx.fill();
+  ctx.strokeStyle = "rgba(0, 255, 150, 0.9)";
+  ctx.shadowColor = "rgba(0, 255, 140, 0.8)";
+  ctx.shadowBlur = 8;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(cx, cy);
+  ctx.lineTo(cx + Math.cos(sweep) * (rTick - 4), cy + Math.sin(sweep) * (rTick - 4));
+  ctx.stroke();
+  ctx.restore();
+
+  sparks = sparks.filter((s) => now - s.born < s.life);
+  sparks.forEach((s) => {
+    const age = (now - s.born) / s.life;
+    const a = moduleAngle(s.index, spin);
+    const mod = MODULES[s.index];
+    const dist = rLetter * (0.15 + 0.85 * age);
+    const x2 = cx + Math.cos(a) * dist;
+    const y2 = cy + Math.sin(a) * dist;
+    ctx.save();
+    ctx.globalAlpha = 1 - age * 0.85;
+    ctx.strokeStyle = mod.color;
+    ctx.shadowColor = mod.color;
+    ctx.shadowBlur = 8;
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(cx + Math.cos(a) * (rFace + 12), cy + Math.sin(a) * (rFace + 12));
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+    ctx.fillStyle = "#ffffff";
+    ctx.beginPath();
+    ctx.arc(x2, y2, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  MODULES.forEach((mod, i) => {
+    const a = moduleAngle(i, spin);
+    const ix = cx + Math.cos(a) * rIcon;
+    const iy = cy + Math.sin(a) * rIcon;
+    const lx = cx + Math.cos(a) * rLetter;
+    const ly = cy + Math.sin(a) * rLetter;
+    ctx.save();
+    ctx.strokeStyle = mod.color;
+    ctx.globalAlpha = 0.35;
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(ix, iy);
+    ctx.lineTo(lx, ly);
+    ctx.stroke();
+    ctx.restore();
+
+    ctx.save();
+    ctx.shadowColor = mod.color;
+    ctx.shadowBlur = i === hotIndex ? 16 : 8;
+    ctx.fillStyle = mod.color;
+    ctx.beginPath();
+    ctx.arc(ix, iy, iconR, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.strokeStyle = mod.ink;
+    ctx.lineWidth = Math.max(1.2, iconR * 0.16);
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.translate(ix, iy);
+    drawIcon(ctx, mod.icon, iconR * 1.35);
+    ctx.restore();
+
+    ctx.save();
+    ctx.shadowColor = mod.color;
+    ctx.shadowBlur = i === hotIndex ? 18 : 10;
+    ctx.fillStyle = mod.color;
+    ctx.beginPath();
+    ctx.arc(lx, ly, letterR, 0, Math.PI * 2);
+    ctx.fill();
+    if (i === hotIndex) {
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+    }
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = mod.ink;
+    ctx.font = "700 " + Math.round(letterR * 0.78) + "px Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(mod.code, lx, ly + 0.5);
+    ctx.restore();
+    wheelHits.push({ kind: "module", index: i, x: lx, y: ly, r: letterR + 4, id: mod.id, blurb: mod.blurb, color: mod.color });
+  });
+
+  tokens.forEach((c, i) => {
+    const a = orbit + i * ((Math.PI * 2) / tokens.length);
+    const verdict = String(c.verdict || "").toUpperCase();
+    const passed = verdict === "BUY" || verdict === "PASS";
+    const color = passed ? "#00ff66" : "#ff4d8d";
+    const label = "$" + String(c.symbol || "—").toUpperCase();
+    ctx.font = "600 10px JetBrains Mono, ui-monospace, monospace";
+    const pw = ctx.measureText(label).width + 12;
+    const ph = 16;
+    const extent = Math.abs(Math.cos(a)) * (pw / 2) + Math.abs(Math.sin(a)) * (ph / 2);
+    const minR = letterOuter + 6 + extent;
+    const maxR = rTick - extent - 2;
+    const radius = minR <= maxR ? Math.min(maxR, Math.max(minR, rToken)) : maxR;
+    const x = cx + Math.cos(a) * radius;
+    const y = cy + Math.sin(a) * radius;
+    const selected = state.focus && checkKey(state.focus) === checkKey(c);
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = selected ? 14 : 7;
+    ctx.fillStyle = "rgba(8,10,15,0.82)";
+    ctx.strokeStyle = color;
+    ctx.lineWidth = selected ? 1.8 : 1;
+    roundRectPath(ctx, x - pw / 2, y - ph / 2, pw, ph, 9);
+    ctx.fill();
+    ctx.stroke();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = color;
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    ctx.fillText(label, x, y + 0.5);
+    ctx.restore();
+    wheelHits.push({
+      kind: "token",
+      x,
+      y,
+      r: Math.max(pw, ph) / 2,
+      check: c,
+      label,
+      color,
+      verdict,
+    });
+  });
+
+  ctx.save();
+  ctx.translate(cx, cy);
+  drawFace(ctx, rFace, now);
+  ctx.restore();
+
+  const gutterX = cx + rTick + 10;
+  if (gutterX < w - 12) {
+    const colors = ["#ffe14a", "#ffe14a", "#00ff66", "#ffe14a", "#00ff66"];
+    colors.forEach((color, i) => {
+      const x = gutterX + i * 7;
+      if (x > w - 4) return;
+      const amp = reducedMotion ? 0.6 : 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(now / 260 + i * 0.9));
+      const len = amp * Math.min(90, rOuter * 0.42);
+      ctx.save();
+      ctx.strokeStyle = color;
+      ctx.shadowColor = color;
+      ctx.shadowBlur = 6;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(x, cy + 10);
+      ctx.lineTo(x, cy + 10 - len);
+      ctx.stroke();
+      ctx.restore();
+    });
+  }
+
+  const canvasEl = $("wheel");
+  if (!state.pointer) {
+    hideTip();
+    if (canvasEl) canvasEl.style.cursor = "default";
+    return;
+  }
+  const hit = hitAt(state.pointer.x, state.pointer.y);
+  if (canvasEl) canvasEl.style.cursor = hit ? "pointer" : "default";
+  if (!hit) {
+    hideTip();
+    return;
+  }
+  if (hit.kind === "module") {
+    placeTip(
+      "m" + hit.index,
+      "<b>" + esc(hit.id) + "</b><br><span>" + esc(hit.blurb) + "</span>",
+      state.pointer.cx,
+      state.pointer.cy
+    );
+  } else {
+    const c = hit.check;
+    const liq = toNum(c.liqUsd);
+    placeTip(
+      "t" + checkKey(c),
+      "<b>" + esc(hit.label) + "</b> " + esc(String(c.verdict || "")) +
+        "<br><span>" + esc(humanize(c.reason)) + (liq != null ? " · " + esc(formatCompactUsd(liq)) : "") + "</span>",
+      state.pointer.cx,
+      state.pointer.cy
+    );
+  }
+}
+
+function hitAt(x, y) {
+  for (let i = wheelHits.length - 1; i >= 0; i--) {
+    const h = wheelHits[i];
+    const dx = x - h.x;
+    const dy = y - h.y;
+    if (dx * dx + dy * dy <= h.r * h.r) return h;
+  }
+  return null;
+}
+
+function render() {
+  paintChrome(state.snap);
+  paintNotice(state.snap);
+  if (!state.snap) {
+    const body = $("position-body");
+    if (body) body.textContent = state.snapError || "Loading desk…";
+    return;
+  }
+  if (state.focus && !state.snap.checks.some((c) => checkKey(c) === checkKey(state.focus))) state.focus = null;
+  paintStats(state.snap);
+  paintVerdict(state.snap);
+  paintLog(state.snap);
+  paintChart();
+  paintDeep(state.snap);
+}
+
 async function refresh() {
   const id = ++gen;
   setBusy(true);
   try {
     const addr = walletAddress(state.snap);
     const chainP = refreshChain(addr);
+    const candleP = refreshCandles(id);
     let snapResult;
     try {
       snapResult = { ok: true, snap: await loadSnapshot() };
@@ -1003,6 +2118,9 @@ async function refresh() {
     }
     if (id !== gen) return;
     render();
+    await candleP;
+    if (id !== gen) return;
+    paintChart();
   } catch (err) {
     if (id !== gen) return;
     if (!state.snap) state.snapError = "The desk snapshot didn’t load. Use Refresh to try again.";
@@ -1023,11 +2141,10 @@ function startPoll() {
   }, POLL_MS);
 }
 
-function setTheme(theme) {
-  document.documentElement.setAttribute("data-theme", theme);
-  const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.setAttribute("content", theme === "light" ? "#eef1f4" : "#07090d");
-  try { localStorage.setItem("soldesk-theme", theme); } catch (err) { /* private mode */ }
+function wheelFrame(now) {
+  drawWheel(now);
+  if (!reducedMotion && !document.hidden) wheelRAF = requestAnimationFrame(wheelFrame);
+  else wheelRAF = 0;
 }
 
 function init() {
@@ -1042,26 +2159,105 @@ function init() {
     if (tab && state.snap) {
       state.tab = tab.dataset.tab;
       render();
+      return;
+    }
+    const sw = event.target.closest("#chart-switch");
+    if (sw) {
+      if (sw.dataset.mode === "desk") state.tape = "desk";
+      else {
+        state.tape = "sol";
+        state.focus = null;
+      }
+      paintChart();
+      return;
+    }
+    if (event.target.closest("a, button")) return;
+    const row = event.target.closest("[data-check]");
+    if (row && state.snap) {
+      const check = state.snap.checks[Number(row.dataset.check)];
+      if (check) {
+        state.focus = check;
+        state.tape = "desk";
+        paintChart();
+        const panel = $("chart-panel");
+        if (panel) panel.scrollIntoView({ block: "nearest" });
+      }
     }
   });
 
   const refreshBtn = $("refresh");
   if (refreshBtn) refreshBtn.addEventListener("click", () => refresh());
 
-  const themeBtn = $("theme");
-  if (themeBtn) {
-    themeBtn.addEventListener("click", () => {
-      const current = document.documentElement.getAttribute("data-theme") === "light" ? "light" : "dark";
-      setTheme(current === "light" ? "dark" : "light");
+  const wheel = $("wheel");
+  if (wheel) {
+    wheel.addEventListener("mousemove", (event) => {
+      const rect = wheel.getBoundingClientRect();
+      state.pointer = {
+        x: event.clientX - rect.left,
+        y: event.clientY - rect.top,
+        cx: event.clientX,
+        cy: event.clientY,
+      };
+    });
+    wheel.addEventListener("mouseleave", () => {
+      state.pointer = null;
+      hideTip();
+    });
+    wheel.addEventListener("click", (event) => {
+      const rect = wheel.getBoundingClientRect();
+      const hit = hitAt(event.clientX - rect.left, event.clientY - rect.top);
+      if (!hit) return;
+      if (hit.kind === "token") {
+        state.focus = hit.check;
+        state.tape = "desk";
+        paintChart();
+      } else if (hit.kind === "module") {
+        const idx = TX_CYCLE.findIndex((step) => step.module === hit.index);
+        if (idx >= 0) {
+          txStep = idx;
+          setText("tx-name", TX_CYCLE[txStep].name);
+        }
+      }
+    });
+  }
+
+  const chart = $("chart");
+  if (chart) {
+    chart.addEventListener("mousemove", (event) => {
+      if (chart.style.visibility === "hidden") return;
+      const rect = chart.getBoundingClientRect();
+      state.chartHover = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      drawChart();
+    });
+    chart.addEventListener("mouseleave", () => {
+      state.chartHover = null;
+      drawChart();
     });
   }
 
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) return;
+    if (document.hidden) {
+      if (wheelRAF) cancelAnimationFrame(wheelRAF);
+      wheelRAF = 0;
+      return;
+    }
+    if (!wheelRAF) wheelRAF = requestAnimationFrame(wheelFrame);
     if (!state.snapAt || Date.now() - state.snapAt >= POLL_MS) refresh();
   });
 
+  if (window.ResizeObserver) {
+    const stage = document.querySelector(".chart-stage");
+    if (stage) new ResizeObserver(() => drawChart()).observe(stage);
+  }
+
+  tickClock();
+  setInterval(tickClock, 1000);
   setInterval(updateSyncNote, 5000);
+  setInterval(() => {
+    txStep = (txStep + 1) % TX_CYCLE.length;
+    setText("tx-name", TX_CYCLE[txStep].name);
+  }, 2200);
+  wheelRAF = requestAnimationFrame(wheelFrame);
   refresh();
 }
 
