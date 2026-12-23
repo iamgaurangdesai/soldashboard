@@ -359,7 +359,7 @@
     "lead": "Wallet is below one ticket.",
     "text": "The wallet holds 0.13 SOL, less than one $25 ticket plus the 0.03 SOL fee reserve, so new buys are refused. Last refusal: BTCC at 23 Dec 2026, 3:11 PM IST."
   },
-  "scannerNote": "1 of 7 checks passed the door. ADAM passed at 6:33 PM IST with 100% LP locked, top 10 at 21.7% and a 2.62% buy-then-sell round trip.",
+  "scannerNote": "1 of 12 recent checks passed the door.",
   "scanner": {
     "lastScanIst": "12 Dec 2026, 8:09 PM IST",
     "intervalMin": 3.0,
