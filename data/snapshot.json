@@ -1,10 +1,10 @@
 {
-  "updatedIst": "12 Dec 2026, 7:05 PM IST",
+  "updatedIst": "23 Dec 2026, 3:58 PM IST",
   "loop": {
     "running": true,
-    "pid": 245953,
-    "startedIst": "6:39 PM IST",
-    "endsIst": "13 Dec 2026, 6:39 PM IST",
+    "pid": 10941,
+    "startedIst": "10:58 AM IST",
+    "endsIst": "24 Dec 2026, 10:58 AM IST",
     "killSwitch": false,
     "liveMode": true,
     "autoBuy": true,
@@ -12,12 +12,12 @@
   },
   "wallet": {
     "address": "3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5",
-    "sol": 1.13,
-    "usd": 65.43,
-    "solPriceUsd": 57.9,
-    "ticketSol": 0.4318,
+    "sol": 0.13,
+    "usd": 7.93,
+    "solPriceUsd": 58.91,
+    "ticketSol": 0.4244,
     "feeReserveSol": 0.03,
-    "ticketsAffordable": 2
+    "ticketsAffordable": 0
   },
   "pnl": {
     "realizedTodayUsd": 0.0,
@@ -26,7 +26,85 @@
     "dailyLossUsedUsd": 0.0
   },
   "openPositions": [],
-  "closedTrades": [],
+  "closedTrades": [
+    {
+      "closedIst": "11:53 AM",
+      "symbol": "CHEWNALD",
+      "reason": "holders_exit",
+      "pnlUsd": -24.96,
+      "pnlPct": -99.84
+    },
+    {
+      "closedIst": "10:55 AM",
+      "symbol": "BTC",
+      "reason": "holders_exit",
+      "pnlUsd": -24.88,
+      "pnlPct": -99.51
+    },
+    {
+      "closedIst": "9:45 AM",
+      "symbol": "BEPE",
+      "reason": "stop_loss",
+      "pnlUsd": -14.61,
+      "pnlPct": -58.45
+    },
+    {
+      "closedIst": "9:28 AM",
+      "symbol": "TRUMPMAS",
+      "reason": "holders_exit",
+      "pnlUsd": 10.38,
+      "pnlPct": 41.52
+    },
+    {
+      "closedIst": "6:08 AM",
+      "symbol": "\u0141",
+      "reason": "holders_exit",
+      "pnlUsd": 31.63,
+      "pnlPct": 126.54
+    },
+    {
+      "closedIst": "6:00 AM",
+      "symbol": "PUMPBEAT",
+      "reason": "holders_exit",
+      "pnlUsd": -24.9,
+      "pnlPct": -99.61
+    },
+    {
+      "closedIst": "2:54 AM",
+      "symbol": "BEAT",
+      "reason": "trailing_stop",
+      "pnlUsd": 8.47,
+      "pnlPct": 67.78
+    },
+    {
+      "closedIst": "12:19 AM",
+      "symbol": "FAUCAT",
+      "reason": "stop_loss",
+      "pnlUsd": -11.72,
+      "pnlPct": -46.87
+    },
+    {
+      "closedIst": "10:40 PM",
+      "symbol": "TA",
+      "reason": "stop_loss",
+      "pnlUsd": -7.37,
+      "pnlPct": -29.47
+    },
+    {
+      "closedIst": "10:09 PM",
+      "symbol": "BEAT",
+      "reason": "take_profit_1",
+      "pnlUsd": 10.21,
+      "pnlPct": 81.66
+    },
+    {
+      "closedIst": "9:04 PM",
+      "symbol": "ADAM",
+      "reason": "stop_loss",
+      "pnlUsd": -9.27,
+      "pnlPct": -37.06
+    }
+  ],
   "limits": {
     "maxOpen": 4,
     "maxEntriesPerDay": 6,
@@ -34,13 +112,13 @@
   },
   "rpc": {
     "primary": "mainnet.helius-rpc.com",
-    "slot": 480624086,
+    "slot": 484951063,
     "endpoints": [
       {
         "host": "mainnet.helius-rpc.com",
         "role": "Primary (Helius)",
         "cooling": false,
-        "latencyMs": 881
+        "latencyMs": 753
       },
       {
         "host": "api.mainnet-beta.solana.com",
@@ -58,138 +136,254 @@
   },
   "checks": [
     {
-      "timeIst": "6:33 PM",
+      "timeIst": "3:30 PM",
       "mode": "live",
-      "symbol": "ADAM",
+      "symbol": "ZAT",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 42449,
+      "ageMin": 30,
+      "lpLockedPct": 0.0,
+      "top10Pct": 17.68,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "3:30 PM",
+      "mode": "live",
+      "symbol": "Clint",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 111980,
+      "ageMin": 16,
+      "lpLockedPct": 0.0,
+      "top10Pct": 9.81,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "3:23 PM",
+      "mode": "live",
+      "symbol": "\u5723\u8bde\u72d7",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 52919,
+      "ageMin": 57,
+      "lpLockedPct": 0.0,
+      "top10Pct": 11.31,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "3:17 PM",
+      "mode": "live",
+      "symbol": "KIMCHI",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 144522,
+      "ageMin": 151,
+      "lpLockedPct": 0.0,
+      "top10Pct": 39.1,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "3:11 PM",
+      "mode": "live",
+      "symbol": "BTCC",
+      "verdict": "ERR",
+      "reason": "wallet has 0.1345 SOL, needs 0.4547 (ticket + fee reserve)",
+      "liqUsd": 0,
+      "ageMin": 0,
+      "lpLockedPct": 0.0,
+      "top10Pct": 0.0,
+      "insiders": 0,
+      "graphInsiders": -1
+    },
+    {
+      "timeIst": "3:11 PM",
+      "mode": "live",
+      "symbol": "BTCC",
       "verdict": "BUY",
       "reason": "passed",
-      "liqUsd": 60276,
-      "ageMin": 427,
+      "liqUsd": 41936,
+      "ageMin": 368,
       "lpLockedPct": 100.0,
-      "top10Pct": 21.7,
+      "top10Pct": 11.06,
       "insiders": 0,
-      "graphInsiders": 59
+      "graphInsiders": 0
     },
     {
-      "timeIst": "4:15 PM",
-      "mode": "check",
-      "symbol": "TA",
+      "timeIst": "2:56 PM",
+      "mode": "live",
+      "symbol": "20267",
       "verdict": "SKIP",
-      "reason": "graph_insiders",
-      "liqUsd": 43641,
-      "ageMin": 809,
-      "lpLockedPct": 100.0,
-      "top10Pct": 20.35,
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 31702,
+      "ageMin": 19,
+      "lpLockedPct": 0.0,
+      "top10Pct": 15.99,
       "insiders": 0,
-      "graphInsiders": 295
+      "graphInsiders": 0
     },
     {
-      "timeIst": "4:14 PM",
-      "mode": "paper",
-      "symbol": "MOONCAT",
+      "timeIst": "2:56 PM",
+      "mode": "live",
+      "symbol": "JENTRI",
       "verdict": "SKIP",
-      "reason": "insiders",
-      "liqUsd": 42760,
-      "ageMin": 2022,
-      "lpLockedPct": 100.0,
-      "top10Pct": 22.72,
-      "insiders": 488,
-      "graphInsiders": -1
-    },
-    {
-      "timeIst": "4:14 PM",
-      "mode": "paper",
-      "symbol": "BEAT",
-      "verdict": "SKIP",
-      "reason": "insiders",
-      "liqUsd": 73916,
-      "ageMin": 329,
-      "lpLockedPct": 99.99,
-      "top10Pct": 17.2,
-      "insiders": 200,
-      "graphInsiders": -1
-    },
-    {
-      "timeIst": "4:14 PM",
-      "mode": "paper",
-      "symbol": "TA",
-      "verdict": "SKIP",
-      "reason": "insiders",
-      "liqUsd": 43780,
-      "ageMin": 807,
-      "lpLockedPct": 100.0,
-      "top10Pct": 20.35,
-      "insiders": 295,
-      "graphInsiders": -1
-    },
-    {
-      "timeIst": "4:14 PM",
-      "mode": "paper",
-      "symbol": "CLAVICULAR",
-      "verdict": "SKIP",
-      "reason": "lp_unlocked",
-      "liqUsd": 38356,
-      "ageMin": 257,
-      "lpLockedPct": 52.21,
-      "top10Pct": 6.22,
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 94303,
+      "ageMin": 15,
+      "lpLockedPct": 0.0,
+      "top10Pct": 16.23,
       "insiders": 0,
-      "graphInsiders": -1
+      "graphInsiders": 0
     },
     {
-      "timeIst": "4:14 PM",
-      "mode": "check",
-      "symbol": "Punch",
+      "timeIst": "2:47 PM",
+      "mode": "live",
+      "symbol": "TRENCH",
       "verdict": "SKIP",
-      "reason": "insiders",
-      "liqUsd": 348387,
-      "ageMin": 446503,
-      "lpLockedPct": 99.98,
-      "top10Pct": 11.21,
-      "insiders": 1173,
-      "graphInsiders": -1
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 41427,
+      "ageMin": 87,
+      "lpLockedPct": 0.0,
+      "top10Pct": 13.57,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "2:47 PM",
+      "mode": "live",
+      "symbol": "\u5723\u8bde\u72d7",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 35531,
+      "ageMin": 20,
+      "lpLockedPct": 0.0,
+      "top10Pct": 8.98,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "2:47 PM",
+      "mode": "live",
+      "symbol": "KIMCHI",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 129206,
+      "ageMin": 120,
+      "lpLockedPct": 0.0,
+      "top10Pct": 38.52,
+      "insiders": 0,
+      "graphInsiders": 0
+    },
+    {
+      "timeIst": "2:47 PM",
+      "mode": "live",
+      "symbol": "20267",
+      "verdict": "SKIP",
+      "reason": "danger:Large Amount of LP Unlocked",
+      "liqUsd": 73151,
+      "ageMin": 19,
+      "lpLockedPct": 0.0,
+      "top10Pct": 7.48,
+      "insiders": 0,
+      "graphInsiders": 0
     }
   ],
   "events": [
     {
-      "timeIst": "6:39 PM",
-      "message": "Live loop started for 1440 min",
+      "timeIst": "3:39 PM",
+      "message": "Scan: 190 cands -> 2 door (0 skip, 0 buy, 2 seen recently) | cuts: too_old=94 thin_pool=92 dumping_m5=2 | src: jup_traded=50 jup_trending=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_5m=20 gecko_new=20 gecko_trend_1h=19 gecko_top_vol=14 | top gem: Clint 83.5 (1 src)",
       "tone": "ok"
     },
     {
-      "timeIst": "6:33 PM",
-      "message": "ADAM passed every entry gate; the buy did not go through (transaction simulation failed)",
+      "timeIst": "3:36 PM",
+      "message": "Scan: 190 cands -> 2 door (0 skip, 0 buy, 2 seen recently) | cuts: thin_pool=98 too_old=90 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_1h=19 gecko_new=19 gecko_trend_5m=18 gecko_top_vol=14 | top gem: BTCC 77.8 (5 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:33 PM",
+      "message": "Scan: 193 cands -> 3 door (0 skip, 0 buy, 3 seen recently) | cuts: thin_pool=95 too_old=92 dumping_m5=1 low_volume=1 too_fresh=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_5m=20 gecko_new=20 gecko_trend_1h=19 gecko_top_vol=14 | top gem: Clint 85.0 (1 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:30 PM",
+      "message": "Scan: 185 cands -> 3 door (2 skip, 0 buy, 1 seen recently) | cuts: too_old=93 thin_pool=86 dumping_m5=1 low_volume=1 too_fresh=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_new=20 gecko_trend_1h=19 gecko_trend_5m=17 gecko_top_vol=14 | top gem: Clint 82.1 (1 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:27 PM",
+      "message": "Scan: 188 cands -> 2 door (0 skip, 0 buy, 2 seen recently) | cuts: too_old=98 thin_pool=82 no_pool=5 low_volume=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_1h=19 gecko_new=19 gecko_trend_5m=17 gecko_top_vol=14 | top gem: KIMCHI 71.4 (1 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:23 PM",
+      "message": "Scan: 153 cands -> 3 door (1 skip, 0 buy, 2 seen recently) | cuts: too_old=88 thin_pool=59 too_fresh=2 low_volume=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_1h=19 gecko_trend_5m=18 | src_down: gecko_new,gecko_top_vol | top gem: KIMCHI 71.2 (1 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:20 PM",
+      "message": "Scan: 186 cands -> 2 door (0 skip, 0 buy, 2 seen recently) | cuts: too_old=99 thin_pool=84 low_volume=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_1h=20 gecko_new=20 gecko_trend_5m=18 gecko_top_vol=14 | top gem: BTCC 72.0 (5 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:17 PM",
+      "message": "Scan: 183 cands -> 2 door (1 skip, 0 buy, 1 seen recently) | cuts: too_old=98 thin_pool=73 no_pool=9 low_volume=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 profile_latest=24 boost_latest=23 boost_top=23 gecko_trend_1h=20 gecko_new=18 gecko_trend_5m=17 gecko_top_vol=14 | top gem: BTCC 72.6 (5 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:14 PM",
+      "message": "Scan: 187 cands -> 2 door (0 skip, 0 buy, 2 seen recently) | cuts: too_old=96 thin_pool=86 dumping_m5=1 low_volume=1 no_pool=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_latest=24 boost_top=24 profile_latest=24 gecko_trend_5m=20 gecko_new=20 gecko_trend_1h=19 gecko_top_vol=14 | top gem: KIMCHI 70.9 (1 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:11 PM",
+      "message": "Scan: 191 cands -> 3 door (0 skip, 1 buy, 2 seen recently) | cuts: too_old=99 thin_pool=87 low_volume=1 too_fresh=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 boost_top=24 profile_latest=24 boost_latest=23 gecko_trend_5m=20 gecko_new=20 gecko_trend_1h=19 gecko_top_vol=14 | top gem: BTCC 71.6 (5 src)",
+      "tone": "ok"
+    },
+    {
+      "timeIst": "3:11 PM",
+      "message": "BTCC: live buy refused: wallet has 0.1345 SOL, needs 0.4547 (ticket + fee reserve)",
       "tone": "warn"
     },
     {
-      "timeIst": "5:49 PM",
-      "message": "Live loop started for 1440 min",
-      "tone": "ok"
-    },
-    {
-      "timeIst": "5:31 PM",
-      "message": "Live loop started for 1440 min",
-      "tone": "ok"
-    },
-    {
-      "timeIst": "5:30 PM",
-      "message": "Live loop started for 9 min",
-      "tone": "ok"
-    },
-    {
-      "timeIst": "4:15 PM",
-      "message": "Paper loop ended",
-      "tone": "ok"
-    },
-    {
-      "timeIst": "4:14 PM",
-      "message": "Paper loop started for 1 min",
+      "timeIst": "3:08 PM",
+      "message": "Scan: 182 cands -> 2 door (0 skip, 0 buy, 2 seen recently) | cuts: too_old=92 thin_pool=70 no_pool=15 dumping_m5=1 low_volume=1 downtrend_h1=1 | src: jup_trending=50 jup_traded=50 pumpfun_graduate=31 profile_latest=24 boost_latest=23 boost_top=23 gecko_trend_5m=20 gecko_new=20 gecko_trend_1h=19 gecko_top_vol=14 | top gem: JENTRI 71.1 (1 src)",
       "tone": "ok"
     }
   ],
   "notice": {
     "tone": "warn",
-    "lead": "Last live entry did not fill.",
-    "text": "At 6:33 PM IST, ADAM passed every entry gate, but the buy failed with \"Transaction simulation failed\". No position was opened and the wallet balance is unchanged."
+    "lead": "Wallet is below one ticket.",
+    "text": "The wallet holds 0.13 SOL, less than one $25 ticket plus the 0.03 SOL fee reserve, so new buys are refused. Last refusal: BTCC at 23 Dec 2026, 3:11 PM IST."
   },
-  "scannerNote": "1 of 7 checks passed the door. ADAM passed at 6:33 PM IST with 100% LP locked, top 10 at 21.7% and a 2.62% buy-then-sell round trip."
+  "scannerNote": "1 of 7 checks passed the door. ADAM passed at 6:33 PM IST with 100% LP locked, top 10 at 21.7% and a 2.62% buy-then-sell round trip.",
+  "scanner": {
+    "lastScanIst": "12 Dec 2026, 8:09 PM IST",
+    "intervalMin": 3.0,
+    "candidates": 172,
+    "toDoor": 8,
+    "skips": 4,
+    "buys": 4,
+    "cuts": {
+      "thin_pool": 79,
+      "too_old": 82,
+      "too_fresh": 2,
+      "no_pool": 1
+    },
+    "sources": {
+      "boost_latest": 8,
+      "profile_latest": 18,
+      "pumpfun_graduate": 29,
+      "gecko_trend_1h": 14,
+      "gecko_trend_5m": 16,
+      "gecko_new": 20,
+      "gecko_top_vol": 18,
+      "jup_trending": 37,
+      "jup_traded": 12
+    },
+    "sourcesDown": []
+  }
 }
