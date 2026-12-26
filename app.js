@@ -10,6 +10,9 @@ const TICKET_USD = 25;
 const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
+// Start the next 1m candle feed if the current one has not succeeded yet.
+// CoinGecko stays a last fallback so a slow higher-priority host cannot paint 30m bars.
+const CANDLE_HEDGE_MS = 400;
 
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
@@ -660,44 +663,75 @@ function seriesInterval(candles) {
   return Math.round(min / 60) + "h";
 }
 
-async function fetchCandles() {
-  let last;
-  for (const feed of CANDLE_FEEDS) {
-    try {
-      const res = await fetchWithTimeout(feed.url);
-      if (!res.ok) throw new Error(feed.id + " " + res.status);
-      const json = await res.json();
-      let candles = [];
-      let symbol = "SOLUSD";
-      if (feed.id === "binance") {
-        candles = mapCandleRows(json, 5);
-        symbol = "SOLUSDT";
-      } else if (feed.id === "kraken") {
-        if (json.error && json.error.length) throw new Error("kraken");
-        const key = Object.keys(json.result || {}).find((k) => k !== "last");
-        if (!key) throw new Error("kraken shape");
-        candles = mapCandleRows(json.result[key], 6);
-        symbol = "SOLUSD";
-      } else {
-        candles = mapCandleRows(json, null);
-        symbol = "SOLUSD";
-      }
-      if (candles.length < 2) throw new Error(feed.id + " short");
-      const host = new URL(feed.url).host;
-      return {
-        candles,
-        meta: {
-          source: feed.id === "binance" ? "BINANCE" : feed.id === "kraken" ? "KRAKEN" : "COINGECKO",
-          symbol,
-          interval: seriesInterval(candles),
-          host,
-        },
-      };
-    } catch (err) {
-      last = err;
-    }
+async function fetchOneCandleFeed(feed) {
+  const res = await fetchWithTimeout(feed.url);
+  if (!res.ok) throw new Error(feed.id + " " + res.status);
+  const json = await res.json();
+  let candles = [];
+  let symbol = "SOLUSD";
+  if (feed.id === "binance") {
+    candles = mapCandleRows(json, 5);
+    symbol = "SOLUSDT";
+  } else if (feed.id === "kraken") {
+    if (json.error && json.error.length) throw new Error("kraken");
+    const key = Object.keys(json.result || {}).find((k) => k !== "last");
+    if (!key) throw new Error("kraken shape");
+    candles = mapCandleRows(json.result[key], 6);
+    symbol = "SOLUSD";
+  } else {
+    candles = mapCandleRows(json, null);
+    symbol = "SOLUSD";
   }
-  throw last || new Error("candles unavailable");
+  if (candles.length < 2) throw new Error(feed.id + " short");
+  const host = new URL(feed.url).host;
+  return {
+    candles,
+    meta: {
+      source: feed.id === "binance" ? "BINANCE" : feed.id === "kraken" ? "KRAKEN" : "COINGECKO",
+      symbol,
+      interval: seriesInterval(candles),
+      host,
+    },
+  };
+}
+
+async function fetchCandles() {
+  const fallbackIndex = CANDLE_FEEDS.findIndex((feed) => feed.id === "coingecko");
+  const lastPrimary = fallbackIndex === -1 ? CANDLE_FEEDS.length - 1 : fallbackIndex - 1;
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    let failed = 0;
+    let lastErr;
+    const started = [];
+
+    const startFeed = (index) => {
+      if (settled || index < 0 || index >= CANDLE_FEEDS.length || started[index]) return;
+      started[index] = true;
+      fetchOneCandleFeed(CANDLE_FEEDS[index]).then((pack) => {
+        if (settled) return;
+        settled = true;
+        resolve(pack);
+      }).catch((err) => {
+        if (settled) return;
+        lastErr = err;
+        failed += 1;
+        if (failed === CANDLE_FEEDS.length) {
+          settled = true;
+          reject(lastErr || new Error("candles unavailable"));
+          return;
+        }
+        if (index < lastPrimary) startFeed(index + 1);
+        else if (index === lastPrimary && fallbackIndex !== -1) startFeed(fallbackIndex);
+      });
+      if (index < lastPrimary) {
+        setTimeout(() => {
+          if (!settled) startFeed(index + 1);
+        }, CANDLE_HEDGE_MS);
+      }
+    };
+
+    startFeed(0);
+  });
 }
 
 async function refreshChain(address) {
