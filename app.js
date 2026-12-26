@@ -10,6 +10,9 @@ const TICKET_USD = 25;
 const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
+// Newest-first snapshot lists stay fully visible at or below this cap.
+// Longer checks, events, and closed trades paint only the newest window.
+const LIST_CAP = 80;
 
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
@@ -1020,6 +1023,16 @@ function buildLog(snap) {
   return rows;
 }
 
+function newestWindow(rows) {
+  if (!rows || rows.length <= LIST_CAP) return rows || [];
+  return rows.slice(0, LIST_CAP);
+}
+
+function showingNote(shown, total) {
+  if (total <= shown) return "";
+  return '<p class="note window-note">Showing ' + esc(String(shown)) + " of " + esc(String(total)) + "</p>";
+}
+
 function paintLog(snap) {
   const el = $("log");
   if (!el) return;
@@ -1030,13 +1043,14 @@ function paintLog(snap) {
     el.innerHTML = '<div class="tail-row"><span class="tail-msg">No desk events in this snapshot.</span></div>';
     return;
   }
-  el.innerHTML = rows.map((row, i) => {
-    const opacity = rows.length <= 1 ? 1 : 1 - (i / (rows.length - 1)) * 0.55;
+  const shown = newestWindow(rows);
+  el.innerHTML = shown.map((row, i) => {
+    const opacity = shown.length <= 1 ? 1 : 1 - (i / (shown.length - 1)) * 0.55;
     return '<div class="tail-row" style="opacity:' + opacity.toFixed(3) + '" title="' + esc(row.rawTime + " · " + row.msg) + '">' +
       "<time>" + esc(row.time) + "</time>" +
       '<span class="tag ' + esc(row.tag.toLowerCase()) + '">' + esc(row.tag) + "</span>" +
       '<span class="tail-msg">' + esc(row.msg) + "</span></div>";
-  }).join("");
+  }).join("") + showingNote(shown.length, rows.length);
   el.scrollTop = top;
 }
 
@@ -1097,7 +1111,8 @@ function renderChecks(snap) {
   } else if (!visible.length) {
     table = '<p class="filter-empty">No ' + esc(state.filter) + " checks in this snapshot.</p>";
   } else {
-    const trs = visible.map(({ c, i }) => {
+    const shown = newestWindow(visible);
+    const trs = shown.map(({ c, i }) => {
       const liq = toNum(c.liqUsd);
       const age = toNum(c.ageMin);
       const lp = toNum(c.lpLockedPct);
@@ -1125,7 +1140,8 @@ function renderChecks(snap) {
       "<th>Time (IST)</th><th>Mode</th><th>Symbol</th><th>Verdict</th><th>Reason</th>" +
       '<th class="num">Liquidity</th><th class="num">Age</th><th class="num">LP lock %</th>' +
       '<th class="num">Top-10 %</th><th class="num">Insiders</th>' +
-      "</tr></thead><tbody>" + trs + "</tbody></table></div>";
+      "</tr></thead><tbody>" + trs + "</tbody></table></div>" +
+      showingNote(shown.length, visible.length);
   }
   const note = snap.scannerNote ? '<p class="note">' + esc(snap.scannerNote) + "</p>" : "";
   return '<section class="card" id="scanner"><div class="card-h"><h2>Scanner Door Checks</h2><span class="meta">' +
@@ -1188,7 +1204,8 @@ function renderRpc(snap) {
 function renderClosed(snap) {
   const rows = snap.closedTrades;
   if (!rows.length) return "";
-  const trs = rows.map((row) => {
+  const shown = newestWindow(rows);
+  const trs = shown.map((row) => {
     const when = pick(row, ["closedIst", "timeIst", "closed", "exitTime"]) || "—";
     const entry = pick(row, ["entry", "entryUsd", "entryPrice"]);
     const exit = pick(row, ["exit", "exitUsd", "exitPrice"]);
@@ -1202,7 +1219,8 @@ function renderClosed(snap) {
   }).join("");
   return '<section class="card" id="closed"><div class="card-h"><h2>Closed Trades</h2><span class="meta">' + esc(String(rows.length)) + "</span></div>" +
     '<div class="table-scroll"><table class="grid"><thead><tr><th>Symbol</th><th>Closed</th><th class="num">Entry</th><th class="num">Exit</th>' +
-    '<th class="num">P&amp;L %</th><th class="num">P&amp;L $</th><th>Held</th><th>Reason</th></tr></thead><tbody>' + trs + "</tbody></table></div></section>";
+    '<th class="num">P&amp;L %</th><th class="num">P&amp;L $</th><th>Held</th><th>Reason</th></tr></thead><tbody>' + trs + "</tbody></table></div>" +
+    showingNote(shown.length, rows.length) + "</section>";
 }
 
 function paintDeep(snap) {

@@ -945,6 +945,7 @@ h1 {
 .note, .rule-note, .foot, .subnum { color: #9aa3b5; }
 
 .note { margin: 0; padding: 0 14px 10px; font-size: 13px; }
+.tail .window-note { padding: 8px 12px 4px; font-size: 11px; }
 
 .filters, .tabs {
   display: flex;

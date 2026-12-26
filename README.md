@@ -48,10 +48,10 @@ A snapshot push is still required for positions, checks, events, and the loop st
 | `pnl` | `realizedTodayUsd`, `unrealizedUsd`, `dailyLossCapUsd`, `dailyLossUsedUsd`. |
 | `limits` | `maxOpen`, `maxEntriesPerDay`, `entriesToday`. |
 | `openPositions` | Empty array shows “Flat — waiting for setups...”. |
-| `closedTrades` | Section is omitted while this array is empty. |
+| `closedTrades` | Section is omitted while this array is empty. Newest first. The table shows every row up to 80; longer lists keep the newest 80 and note “Showing 80 of N”. The header count stays the full length. |
 | `rpc` | `primary` hostname, `slot`, and `endpoints[]` with `host`, `role`, `cooling`, `latencyMs`. `latencyMs: -1` means not probed. Healthy means not cooling. |
-| `checks` | Scanner rows. `mode` is `live`, `paper`, or `check`. Filters are **All**, **Live**, and **Paper** (`check` stays under All). |
-| `events` | Shown in file order. Write the newest event first. |
+| `checks` | Scanner rows. Newest first. `mode` is `live`, `paper`, or `check`. Filters are **All**, **Live**, and **Paper** (`check` stays under All). Filters run on the full array; the table then shows the newest 80 matches when more remain, with “Showing 80 of N”. Passed/scanned counts still use every check. |
+| `events` | Newest first. The log count is the full merged line count. The tail paints the newest 80 lines when the log is longer, and notes “Showing 80 of N”. |
 | `notice` | Banner when `text` is non-empty. `tone` is `warn`, `info`, or `bad`. Optional `lead`. |
 | `scannerNote` | One line under the scanner title. |
 
