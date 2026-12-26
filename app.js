@@ -10,6 +10,9 @@ const TICKET_USD = 25;
 const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
+// Newest-first snapshot lists stay fully visible at or below this cap.
+// Longer checks, events, and closed trades paint only the newest window.
+const LIST_CAP = 80;
 
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
@@ -187,6 +190,8 @@ const state = {
   candleStale: false,
   focus: null,
   tape: "desk",
+  windows: { checks: 80, log: 80, closed: 80 },
+  listKey: "",
   pointer: null,
   tipKey: "",
   chartHover: null,
@@ -1020,6 +1025,38 @@ function buildLog(snap) {
   return rows;
 }
 
+function resetWindows() {
+  state.windows = { checks: LIST_CAP, log: LIST_CAP, closed: LIST_CAP };
+}
+
+function syncWindows(snap) {
+  const key = [snap.updatedIst, snap.checks.length, snap.events.length, snap.closedTrades.length].join("|");
+  if (state.listKey !== key) {
+    state.listKey = key;
+    resetWindows();
+  }
+}
+
+function listLimit(kind) {
+  const n = state.windows && state.windows[kind];
+  return n > LIST_CAP ? n : LIST_CAP;
+}
+
+function visibleSlice(rows, kind) {
+  if (!rows) return [];
+  const limit = listLimit(kind);
+  if (rows.length <= limit) return rows;
+  return rows.slice(0, limit);
+}
+
+function showingNote(kind, shown, total) {
+  if (total <= shown) return "";
+  return '<div class="window-more">' +
+    '<p class="note window-note">Showing ' + esc(String(shown)) + " of " + esc(String(total)) + "</p>" +
+    '<button class="btn show-more" type="button" data-more="' + esc(kind) + '">Show more</button>' +
+    "</div>";
+}
+
 function paintLog(snap) {
   const el = $("log");
   if (!el) return;
@@ -1030,13 +1067,14 @@ function paintLog(snap) {
     el.innerHTML = '<div class="tail-row"><span class="tail-msg">No desk events in this snapshot.</span></div>';
     return;
   }
-  el.innerHTML = rows.map((row, i) => {
-    const opacity = rows.length <= 1 ? 1 : 1 - (i / (rows.length - 1)) * 0.55;
+  const shown = visibleSlice(rows, "log");
+  el.innerHTML = shown.map((row, i) => {
+    const opacity = shown.length <= 1 ? 1 : 1 - (i / (shown.length - 1)) * 0.55;
     return '<div class="tail-row" style="opacity:' + opacity.toFixed(3) + '" title="' + esc(row.rawTime + " · " + row.msg) + '">' +
       "<time>" + esc(row.time) + "</time>" +
       '<span class="tag ' + esc(row.tag.toLowerCase()) + '">' + esc(row.tag) + "</span>" +
       '<span class="tail-msg">' + esc(row.msg) + "</span></div>";
-  }).join("");
+  }).join("") + showingNote("log", shown.length, rows.length);
   el.scrollTop = top;
 }
 
@@ -1097,7 +1135,8 @@ function renderChecks(snap) {
   } else if (!visible.length) {
     table = '<p class="filter-empty">No ' + esc(state.filter) + " checks in this snapshot.</p>";
   } else {
-    const trs = visible.map(({ c, i }) => {
+    const shown = visibleSlice(visible, "checks");
+    const trs = shown.map(({ c, i }) => {
       const liq = toNum(c.liqUsd);
       const age = toNum(c.ageMin);
       const lp = toNum(c.lpLockedPct);
@@ -1125,7 +1164,8 @@ function renderChecks(snap) {
       "<th>Time (IST)</th><th>Mode</th><th>Symbol</th><th>Verdict</th><th>Reason</th>" +
       '<th class="num">Liquidity</th><th class="num">Age</th><th class="num">LP lock %</th>' +
       '<th class="num">Top-10 %</th><th class="num">Insiders</th>' +
-      "</tr></thead><tbody>" + trs + "</tbody></table></div>";
+      "</tr></thead><tbody>" + trs + "</tbody></table></div>" +
+      showingNote("checks", shown.length, visible.length);
   }
   const note = snap.scannerNote ? '<p class="note">' + esc(snap.scannerNote) + "</p>" : "";
   return '<section class="card" id="scanner"><div class="card-h"><h2>Scanner Door Checks</h2><span class="meta">' +
@@ -1188,7 +1228,8 @@ function renderRpc(snap) {
 function renderClosed(snap) {
   const rows = snap.closedTrades;
   if (!rows.length) return "";
-  const trs = rows.map((row) => {
+  const shown = visibleSlice(rows, "closed");
+  const trs = shown.map((row) => {
     const when = pick(row, ["closedIst", "timeIst", "closed", "exitTime"]) || "—";
     const entry = pick(row, ["entry", "entryUsd", "entryPrice"]);
     const exit = pick(row, ["exit", "exitUsd", "exitPrice"]);
@@ -1202,7 +1243,8 @@ function renderClosed(snap) {
   }).join("");
   return '<section class="card" id="closed"><div class="card-h"><h2>Closed Trades</h2><span class="meta">' + esc(String(rows.length)) + "</span></div>" +
     '<div class="table-scroll"><table class="grid"><thead><tr><th>Symbol</th><th>Closed</th><th class="num">Entry</th><th class="num">Exit</th>' +
-    '<th class="num">P&amp;L %</th><th class="num">P&amp;L $</th><th>Held</th><th>Reason</th></tr></thead><tbody>' + trs + "</tbody></table></div></section>";
+    '<th class="num">P&amp;L %</th><th class="num">P&amp;L $</th><th>Held</th><th>Reason</th></tr></thead><tbody>' + trs + "</tbody></table></div>" +
+    showingNote("closed", shown.length, rows.length) + "</section>";
 }
 
 function paintDeep(snap) {
@@ -1210,7 +1252,7 @@ function paintDeep(snap) {
   if (!main) return;
   const scrolls = Array.from(main.querySelectorAll(".table-scroll")).map((el) => ({ x: el.scrollLeft, y: el.scrollTop }));
   const active = document.activeElement;
-  const focusKey = active && active.dataset ? (active.dataset.filter || active.dataset.tab || "") : "";
+  const focusKey = active && active.dataset ? (active.dataset.filter || active.dataset.tab || active.dataset.more || "") : "";
   main.innerHTML = renderChecks(snap) + '<div class="split"><div class="col">' + renderRules() + '</div><div class="col">' + renderRpc(snap) + "</div></div>" + renderClosed(snap);
   main.querySelectorAll(".table-scroll").forEach((el, i) => {
     if (!scrolls[i]) return;
@@ -1218,7 +1260,7 @@ function paintDeep(snap) {
     el.scrollTop = scrolls[i].y;
   });
   if (focusKey && document.activeElement === document.body) {
-    const again = main.querySelector('[data-filter="' + focusKey + '"], [data-tab="' + focusKey + '"]');
+    const again = main.querySelector('[data-filter="' + focusKey + '"], [data-tab="' + focusKey + '"], [data-more="' + focusKey + '"]');
     if (again) again.focus();
   }
 }
@@ -2083,6 +2125,7 @@ function render() {
     return;
   }
   if (state.focus && !state.snap.checks.some((c) => checkKey(c) === checkKey(state.focus))) state.focus = null;
+  syncWindows(state.snap);
   paintStats(state.snap);
   paintVerdict(state.snap);
   paintLog(state.snap);
@@ -2152,7 +2195,20 @@ function init() {
     const filter = event.target.closest("[data-filter]");
     if (filter && state.snap) {
       state.filter = filter.dataset.filter;
+      state.windows.checks = LIST_CAP;
       render();
+      return;
+    }
+    const more = event.target.closest("[data-more]");
+    if (more && state.snap) {
+      const kind = more.dataset.more;
+      if (kind === "checks" || kind === "log" || kind === "closed") {
+        state.windows[kind] = listLimit(kind) + LIST_CAP;
+        if (kind === "log") paintLog(state.snap);
+        else paintDeep(state.snap);
+        const again = document.querySelector('[data-more="' + kind + '"]');
+        if (again) again.focus();
+      }
       return;
     }
     const tab = event.target.closest("[data-tab]");
