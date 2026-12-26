@@ -946,6 +946,17 @@ h1 {
 
 .note { margin: 0; padding: 0 14px 10px; font-size: 13px; }
 .tail .window-note { padding: 8px 12px 4px; font-size: 11px; }
+.window-more {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 0 14px 10px;
+}
+.window-more .note { padding: 0; }
+.window-more .btn { margin-left: 0; }
+.tail .window-more { padding: 8px 12px 6px; }
+.tail .window-more .note { font-size: 11px; }
 
 .filters, .tabs {
   display: flex;
