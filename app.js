@@ -11,8 +11,10 @@ const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
 // Start the next 1m candle feed if the current one has not succeeded yet.
+// If a later feed answers first, wait briefly so an earlier host can still win.
 // CoinGecko stays a last fallback so a slow higher-priority host cannot paint 30m bars.
 const CANDLE_HEDGE_MS = 400;
+const CANDLE_GRACE_MS = 200;
 
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
@@ -548,13 +550,19 @@ function symbolCell(row) {
   return '<span class="sym">' + esc(sym) + "</span>";
 }
 
-async function fetchWithTimeout(url, options) {
+async function fetchWithTimeout(url, options, abortSignal) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_MS);
+  const onAbort = () => ctrl.abort();
+  if (abortSignal) {
+    if (abortSignal.aborted) ctrl.abort();
+    else abortSignal.addEventListener("abort", onAbort);
+  }
   try {
     return await fetch(url, Object.assign({}, options, { signal: ctrl.signal, cache: "no-store" }));
   } finally {
     clearTimeout(timer);
+    if (abortSignal) abortSignal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -663,8 +671,8 @@ function seriesInterval(candles) {
   return Math.round(min / 60) + "h";
 }
 
-async function fetchOneCandleFeed(feed) {
-  const res = await fetchWithTimeout(feed.url);
+async function fetchOneCandleFeed(feed, abortSignal) {
+  const res = await fetchWithTimeout(feed.url, undefined, abortSignal);
   if (!res.ok) throw new Error(feed.id + " " + res.status);
   const json = await res.json();
   let candles = [];
@@ -698,34 +706,94 @@ async function fetchOneCandleFeed(feed) {
 async function fetchCandles() {
   const fallbackIndex = CANDLE_FEEDS.findIndex((feed) => feed.id === "coingecko");
   const lastPrimary = fallbackIndex === -1 ? CANDLE_FEEDS.length - 1 : fallbackIndex - 1;
+  const round = new AbortController();
   return await new Promise((resolve, reject) => {
     let settled = false;
     let failed = 0;
     let lastErr;
+    let graceTimer = 0;
     const started = [];
+    const packs = [];
+    const failedAt = [];
+
+    const bestPack = () => {
+      for (let i = 0; i < CANDLE_FEEDS.length; i++) {
+        if (packs[i]) return { index: i, pack: packs[i] };
+      }
+      return null;
+    };
+
+    const earlierOpen = (index) => {
+      for (let i = 0; i < index; i++) {
+        if (!failedAt[i] && !packs[i]) return true;
+      }
+      return false;
+    };
+
+    const stopRound = () => {
+      if (graceTimer) clearTimeout(graceTimer);
+      graceTimer = 0;
+      round.abort();
+    };
+
+    const finish = (pack) => {
+      if (settled) return;
+      settled = true;
+      stopRound();
+      resolve(pack);
+    };
+
+    const failAll = () => {
+      if (settled) return;
+      settled = true;
+      stopRound();
+      reject(lastErr || new Error("candles unavailable"));
+    };
+
+    const consider = () => {
+      if (settled) return;
+      const best = bestPack();
+      if (!best) {
+        if (failed === CANDLE_FEEDS.length) failAll();
+        return;
+      }
+      if (!earlierOpen(best.index)) {
+        finish(best.pack);
+        return;
+      }
+      if (!graceTimer) {
+        graceTimer = setTimeout(() => {
+          const held = bestPack();
+          if (held) finish(held.pack);
+        }, CANDLE_GRACE_MS);
+      }
+    };
 
     const startFeed = (index) => {
       if (settled || index < 0 || index >= CANDLE_FEEDS.length || started[index]) return;
       started[index] = true;
-      fetchOneCandleFeed(CANDLE_FEEDS[index]).then((pack) => {
+      fetchOneCandleFeed(CANDLE_FEEDS[index], round.signal).then((pack) => {
         if (settled) return;
-        settled = true;
-        resolve(pack);
+        packs[index] = pack;
+        consider();
       }).catch((err) => {
         if (settled) return;
         lastErr = err;
         failed += 1;
+        failedAt[index] = true;
         if (failed === CANDLE_FEEDS.length) {
-          settled = true;
-          reject(lastErr || new Error("candles unavailable"));
+          failAll();
           return;
         }
         if (index < lastPrimary) startFeed(index + 1);
         else if (index === lastPrimary && fallbackIndex !== -1) startFeed(fallbackIndex);
+        consider();
       });
-      if (index < lastPrimary) {
+      if (index === 0 && lastPrimary > 0) {
         setTimeout(() => {
-          if (!settled) startFeed(index + 1);
+          if (settled) return;
+          // A hung first host should not wait on the next hop before Kraken can start.
+          for (let next = 1; next <= lastPrimary; next++) startFeed(next);
         }, CANDLE_HEDGE_MS);
       }
     };
