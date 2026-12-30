@@ -113,4 +113,6 @@ data/snapshot.json
 .nojekyll
 ```
 
+`index.html` inlines `app.js` so a slow script download cannot hold the desk blank. When `app.js` changes, copy the same file into that inline script.
+
 The first screen is the desk terminal: balance, Grok Wheel (the ten door modules plus scanned tickers from `checks`), verdict and position, SOL/USD candles, and `tail -f wheel.log` built from `events` and `checks`. Scanner door checks, active rules, RPC health, and closed trades (when the snapshot has any) sit below that. The wheel’s radar, beams, and transmitting label are motion only. They do not add log lines or prices.
