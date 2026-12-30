@@ -1205,6 +1205,48 @@ function renderClosed(snap) {
     '<th class="num">P&amp;L %</th><th class="num">P&amp;L $</th><th>Held</th><th>Reason</th></tr></thead><tbody>' + trs + "</tbody></table></div></section>";
 }
 
+function restoreDeepFocus(root, focusKey) {
+  if (focusKey && document.activeElement === document.body) {
+    const again = root.querySelector('[data-filter="' + focusKey + '"], [data-tab="' + focusKey + '"]');
+    if (again) again.focus();
+  }
+}
+
+function paintScanner(snap) {
+  const main = $("deep");
+  const current = $("scanner");
+  if (!main || !current || !snap) {
+    paintDeep(snap);
+    return;
+  }
+  const scrolls = Array.from(current.querySelectorAll(".table-scroll")).map((el) => ({ x: el.scrollLeft, y: el.scrollTop }));
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? (active.dataset.filter || "") : "";
+  current.outerHTML = renderChecks(snap);
+  const next = $("scanner");
+  if (next) {
+    next.querySelectorAll(".table-scroll").forEach((el, i) => {
+      if (!scrolls[i]) return;
+      el.scrollLeft = scrolls[i].x;
+      el.scrollTop = scrolls[i].y;
+    });
+  }
+  restoreDeepFocus(main, focusKey);
+}
+
+function paintRules() {
+  const main = $("deep");
+  const current = $("rules");
+  if (!main || !current) {
+    if (state.snap) paintDeep(state.snap);
+    return;
+  }
+  const active = document.activeElement;
+  const focusKey = active && active.dataset ? (active.dataset.tab || "") : "";
+  current.outerHTML = renderRules();
+  restoreDeepFocus(main, focusKey);
+}
+
 function paintDeep(snap) {
   const main = $("deep");
   if (!main) return;
@@ -1217,10 +1259,7 @@ function paintDeep(snap) {
     el.scrollLeft = scrolls[i].x;
     el.scrollTop = scrolls[i].y;
   });
-  if (focusKey && document.activeElement === document.body) {
-    const again = main.querySelector('[data-filter="' + focusKey + '"], [data-tab="' + focusKey + '"]');
-    if (again) again.focus();
-  }
+  restoreDeepFocus(main, focusKey);
 }
 
 function detailShell(title, rows, note) {
@@ -2152,13 +2191,13 @@ function init() {
     const filter = event.target.closest("[data-filter]");
     if (filter && state.snap) {
       state.filter = filter.dataset.filter;
-      render();
+      paintScanner(state.snap);
       return;
     }
     const tab = event.target.closest("[data-tab]");
     if (tab && state.snap) {
       state.tab = tab.dataset.tab;
-      render();
+      paintRules();
       return;
     }
     const sw = event.target.closest("#chart-switch");
