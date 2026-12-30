@@ -10,10 +10,11 @@ const TICKET_USD = 25;
 const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
+const BALANCE_HEDGE_MS = 400;
 
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
-  "https://api.mainnet-beta.solana.com",
+  "https://solana.publicnode.com",
 ];
 
 const CANDLE_FEEDS = [
@@ -154,8 +155,8 @@ const RULES = {
         { label: "RPC timeout", value: "8 s", note: "A slow endpoint fails over." },
         { label: "RPC cooldown", value: "30 s – 5 min", note: "A throttled or 5xx endpoint is skipped, backing off up to 300 seconds." },
         { label: "Method block", value: "10 min", note: "An endpoint that refuses a method is skipped for that method for 600 seconds." },
-        { label: "Browser balance", value: "solana-rpc.publicnode.com", note: "Keyless public mainnet getBalance. api.mainnet-beta.solana.com refuses browser Origin requests, so it is the fallback attempt." },
-        { label: "Desk public fallbacks", value: "2 hosts", note: "api.mainnet-beta.solana.com and api.mainnet.solana.com. The snapshot lists the live pool with masked hostnames." },
+        { label: "Browser balance", value: "solana-rpc.publicnode.com", note: "Keyless public mainnet getBalance. solana.publicnode.com is the second host. api.mainnet-beta.solana.com refuses browser Origin requests, so the desk does not use it." },
+        { label: "Desk public fallbacks", value: "2 hosts", note: "solana-rpc.publicnode.com and solana.publicnode.com. The snapshot lists the live pool with masked hostnames." },
       ],
     },
   ],
@@ -545,13 +546,19 @@ function symbolCell(row) {
   return '<span class="sym">' + esc(sym) + "</span>";
 }
 
-async function fetchWithTimeout(url, options) {
+async function fetchWithTimeout(url, options, abortSignal) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_MS);
+  const onAbort = () => ctrl.abort();
+  if (abortSignal) {
+    if (abortSignal.aborted) ctrl.abort();
+    else abortSignal.addEventListener("abort", onAbort);
+  }
   try {
     return await fetch(url, Object.assign({}, options, { signal: ctrl.signal, cache: "no-store" }));
   } finally {
     clearTimeout(timer);
+    if (abortSignal) abortSignal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -568,25 +575,72 @@ async function fetchBalance(address) {
     method: "getBalance",
     params: [address, { commitment: "confirmed" }],
   });
-  let last;
-  for (const url of BALANCE_RPCS) {
-    try {
-      const res = await fetchWithTimeout(url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body,
-      });
-      if (!res.ok) throw new Error("rpc " + res.status);
-      const json = await res.json();
-      if (json.error) throw new Error(json.error.message || "rpc error");
-      const lamports = json.result && json.result.value;
-      if (typeof lamports !== "number") throw new Error("no balance");
-      return { sol: lamports / 1e9, host: new URL(url).host };
-    } catch (err) {
-      last = err;
-    }
+  async function readHost(url, signal) {
+    const res = await fetchWithTimeout(url, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body,
+    }, signal);
+    if (!res.ok) throw new Error("rpc " + res.status);
+    const json = await res.json();
+    if (json.error) throw new Error(json.error.message || "rpc error");
+    const lamports = json.result && json.result.value;
+    if (typeof lamports !== "number") throw new Error("no balance");
+    return { sol: lamports / 1e9, host: new URL(url).host };
   }
-  throw last || new Error("balance unavailable");
+
+  const round = new AbortController();
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    let firstDone = false;
+    let secondStarted = false;
+    let secondDone = false;
+    let lastErr;
+    let hedgeTimer = 0;
+
+    const stopRound = () => {
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      hedgeTimer = 0;
+      round.abort();
+    };
+
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      stopRound();
+      resolve(value);
+    };
+
+    const failIfDone = () => {
+      if (settled || !firstDone || !secondDone) return;
+      settled = true;
+      stopRound();
+      reject(lastErr || new Error("balance unavailable"));
+    };
+
+    const startSecond = () => {
+      if (settled || secondStarted) return;
+      secondStarted = true;
+      readHost(BALANCE_RPCS[1], round.signal).then(finish).catch((err) => {
+        if (settled) return;
+        lastErr = err;
+        secondDone = true;
+        failIfDone();
+      });
+    };
+
+    readHost(BALANCE_RPCS[0], round.signal).then(finish).catch((err) => {
+      if (settled) return;
+      lastErr = err;
+      firstDone = true;
+      startSecond();
+      failIfDone();
+    });
+
+    hedgeTimer = setTimeout(() => {
+      if (!settled) startSecond();
+    }, BALANCE_HEDGE_MS);
+  });
 }
 
 async function fetchPrice() {
