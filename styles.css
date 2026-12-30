@@ -1193,6 +1193,12 @@ a.sym:hover { color: var(--cyan-2); }
   .subline .sync-note { flex-basis: 100%; margin-left: 0; }
 }
 
+html.tab-hidden *,
+html.tab-hidden *::before,
+html.tab-hidden *::after {
+  animation-play-state: paused !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation: none !important;
