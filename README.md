@@ -28,7 +28,7 @@ Then open `http://127.0.0.1:4173/`.
 
 ## What updates on its own
 
-- `data/snapshot.json` loads on open, every 60 seconds, and when you press **Refresh**. The request uses `?t=` so the browser does not keep a stale copy.
+- `index.html` carries the same snapshot so the desk can paint on open before `data/snapshot.json` returns. The file still loads on open, every 60 seconds, and when you press **Refresh**. The request uses `?t=` so the browser does not keep a stale copy. When the snapshot changes, update both `data/snapshot.json` and the embedded copy in `index.html`.
 - The wallet SOL balance is read with `getBalance` for `3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5`. The page tries the keyless public endpoint `https://solana-rpc.publicnode.com` first. `https://api.mainnet-beta.solana.com` refuses browser requests that send an `Origin` header (HTTP 403), so that URL is the second attempt, not the one used on a normal load.
 - SOL/USD comes from the public Jupiter price API (`lite-api.jup.ag/price/v3`), then CoinGecko’s simple price if Jupiter does not answer.
 - When the balance call succeeds, the balance reads **Live on-chain** and the USD value uses the live price when that call also succeeds. If a public call is rate-limited or blocked, that figure falls back to the snapshot and the label reads **Snapshot**.
@@ -90,7 +90,7 @@ Scanner check fields: `timeIst`, `mode`, `symbol`, `verdict`, `reason`, `liqUsd`
 
 ### Refreshing the snapshot
 
-Write a new `data/snapshot.json` and push it to `main`. Pages redeploys, and open browsers pick the file up on the next poll or **Refresh**. The desk should overwrite this file with sanitized public fields only.
+Write a new `data/snapshot.json`, copy that same JSON into the `desk-snapshot` block in `index.html`, and push both to `main`. Pages redeploys, and open browsers pick the file up on the next poll or **Refresh**. The desk should overwrite this file with sanitized public fields only.
 
 Numbers that move with the market (balance, price, tickets) update in the browser. Loop status, positions, checks, and events update only when the snapshot changes.
 
