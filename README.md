@@ -114,3 +114,5 @@ data/snapshot.json
 ```
 
 The first screen is the desk terminal: balance, Grok Wheel (the ten door modules plus scanned tickers from `checks`), verdict and position, SOL/USD candles, and `tail -f wheel.log` built from `events` and `checks`. Scanner door checks, active rules, RPC health, and closed trades (when the snapshot has any) sit below that. The wheel’s radar, beams, and transmitting label are motion only. They do not add log lines or prices.
+
+`index.html` carries a small first-screen stylesheet and loads `styles.css` without blocking first paint. The full stylesheet still applies when it arrives.

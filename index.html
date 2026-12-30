@@ -10,7 +10,24 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css">
+  <style>
+    /* First-screen layout so a slow styles.css cannot leave the desk unstyled. */
+    :root { color-scheme: dark; --bg: #080a0f; --text: #e7edf5; --muted: #888; --cyan: #0ff; --line: #1f2430; --sans: Inter, system-ui, sans-serif; --mono: "JetBrains Mono", ui-monospace, Menlo, Consolas, monospace; }
+    *, *::before, *::after { box-sizing: border-box; }
+    html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); }
+    body { min-height: 100vh; font-family: var(--sans); font-size: 13px; line-height: 1.4; overflow-x: hidden; }
+    .terminal, .below, .foot, .tip, .static-noscript { position: relative; z-index: 1; }
+    .terminal { height: 100vh; height: 100dvh; display: grid; grid-template-rows: auto minmax(0, 55fr) minmax(0, 33fr); gap: 8px; padding: 8px 10px 10px; }
+    .top { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 20px; align-items: center; }
+    .brand { display: flex; gap: 10px; align-items: center; min-width: 0; }
+    .mid, .bot { min-height: 0; min-width: 0; display: grid; gap: 8px; }
+    .mid { grid-template-columns: minmax(0, 7fr) minmax(250px, 3fr); }
+    .bot { grid-template-columns: minmax(0, 65fr) minmax(250px, 35fr); }
+    .panel { min-width: 0; min-height: 0; height: 100%; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; }
+    .mono, .bal-usd, .ticker, .stat-v, .tail, .clock { font-family: var(--mono); }
+  </style>
+  <link rel="stylesheet" href="styles.css" media="print" onload="this.media='all'">
+  <noscript><link rel="stylesheet" href="styles.css"></noscript>
 </head>
 <body>
   <a class="skip-link" href="#desk">Skip to desk</a>
