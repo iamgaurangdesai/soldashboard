@@ -555,10 +555,30 @@ async function fetchWithTimeout(url, options) {
   }
 }
 
+const SNAP_CACHE = "desk-snapshot-v1";
+
+function readCachedSnapshot() {
+  try {
+    const raw = localStorage.getItem(SNAP_CACHE);
+    if (!raw) return null;
+    return normalize(JSON.parse(raw));
+  } catch (err) {
+    return null;
+  }
+}
+
+function writeCachedSnapshot(data) {
+  try {
+    localStorage.setItem(SNAP_CACHE, JSON.stringify(data));
+  } catch (err) {}
+}
+
 async function loadSnapshot() {
   const res = await fetchWithTimeout("data/snapshot.json?t=" + Date.now());
   if (!res.ok) throw new Error("snapshot " + res.status);
-  return normalize(await res.json());
+  const data = await res.json();
+  writeCachedSnapshot(data);
+  return normalize(data);
 }
 
 async function fetchBalance(address) {
@@ -2097,6 +2117,13 @@ async function refresh() {
     const addr = walletAddress(state.snap);
     const chainP = refreshChain(addr);
     const candleP = refreshCandles(id);
+    if (!state.snap) {
+      const cached = readCachedSnapshot();
+      if (cached) {
+        state.snap = cached;
+        render();
+      }
+    }
     let snapResult;
     try {
       snapResult = { ok: true, snap: await loadSnapshot() };
