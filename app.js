@@ -555,10 +555,18 @@ async function fetchWithTimeout(url, options) {
   }
 }
 
+let lastSnapText = "";
+let lastSnapNorm = null;
+let lastPaintKey = "";
+
 async function loadSnapshot() {
   const res = await fetchWithTimeout("data/snapshot.json?t=" + Date.now());
   if (!res.ok) throw new Error("snapshot " + res.status);
-  return normalize(await res.json());
+  const text = await res.text();
+  if (lastSnapNorm && text === lastSnapText) return lastSnapNorm;
+  lastSnapText = text;
+  lastSnapNorm = normalize(JSON.parse(text));
+  return lastSnapNorm;
 }
 
 async function fetchBalance(address) {
@@ -2085,9 +2093,12 @@ function render() {
   if (state.focus && !state.snap.checks.some((c) => checkKey(c) === checkKey(state.focus))) state.focus = null;
   paintStats(state.snap);
   paintVerdict(state.snap);
-  paintLog(state.snap);
+  const paintKey = lastSnapText + "|" + state.filter + "|" + state.tab;
+  const skipLists = lastPaintKey !== "" && paintKey === lastPaintKey;
+  if (!skipLists) paintLog(state.snap);
   paintChart();
-  paintDeep(state.snap);
+  if (!skipLists) paintDeep(state.snap);
+  lastPaintKey = paintKey;
 }
 
 async function refresh() {
