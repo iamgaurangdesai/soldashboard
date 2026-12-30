@@ -2236,6 +2236,7 @@ function init() {
   }
 
   document.addEventListener("visibilitychange", () => {
+    document.documentElement.classList.toggle("tab-hidden", document.hidden);
     if (document.hidden) {
       if (wheelRAF) cancelAnimationFrame(wheelRAF);
       wheelRAF = 0;
@@ -2244,6 +2245,7 @@ function init() {
     if (!wheelRAF) wheelRAF = requestAnimationFrame(wheelFrame);
     if (!state.snapAt || Date.now() - state.snapAt >= POLL_MS) refresh();
   });
+  document.documentElement.classList.toggle("tab-hidden", document.hidden);
 
   if (window.ResizeObserver) {
     const stage = document.querySelector(".chart-stage");
