@@ -700,8 +700,9 @@ async function fetchCandles() {
   throw last || new Error("candles unavailable");
 }
 
-async function refreshChain(address) {
+async function refreshChain(address, genId) {
   const [bal, price] = await Promise.allSettled([fetchBalance(address), fetchPrice()]);
+  if (genId !== gen) return;
   if (bal.status === "fulfilled") {
     state.chain.sol = bal.value.sol;
     state.chain.balanceOk = true;
@@ -2095,7 +2096,7 @@ async function refresh() {
   setBusy(true);
   try {
     const addr = walletAddress(state.snap);
-    const chainP = refreshChain(addr);
+    const chainP = refreshChain(addr, id);
     const candleP = refreshCandles(id);
     let snapResult;
     try {
@@ -2103,21 +2104,32 @@ async function refresh() {
     } catch (err) {
       snapResult = { ok: false };
     }
-    await chainP;
     if (id !== gen) return;
     if (snapResult.ok) {
       state.snap = snapResult.snap;
       state.snapAt = Date.now();
       state.snapError = "";
-      const next = walletAddress(state.snap);
-      if (next !== addr) await refreshChain(next);
     } else if (state.snap) {
       state.snapError = "Snapshot refresh failed. Showing the last copy.";
     } else {
       state.snapError = "The desk snapshot didn’t load. Use Refresh to try again.";
     }
-    if (id !== gen) return;
     render();
+    await chainP;
+    if (id !== gen) return;
+    if (snapResult.ok) {
+      const next = walletAddress(state.snap);
+      if (next !== addr) await refreshChain(next, id);
+    }
+    if (id !== gen) return;
+    if (state.snap) {
+      paintChrome(state.snap);
+      paintStats(state.snap);
+      paintVerdict(state.snap);
+      paintChart();
+    } else {
+      render();
+    }
     await candleP;
     if (id !== gen) return;
     paintChart();

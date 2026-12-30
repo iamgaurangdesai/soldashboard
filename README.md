@@ -28,10 +28,10 @@ Then open `http://127.0.0.1:4173/`.
 
 ## What updates on its own
 
-- `data/snapshot.json` loads on open, every 60 seconds, and when you press **Refresh**. The request uses `?t=` so the browser does not keep a stale copy.
+- `data/snapshot.json` loads on open, every 60 seconds, and when you press **Refresh**. The request uses `?t=` so the browser does not keep a stale copy. Snapshot numbers, the log, the scanner, and closed trades paint as soon as that file loads. The desk does not wait for the public balance or price calls before that first paint.
 - The wallet SOL balance is read with `getBalance` for `3BtuzxG9dAc4p45zUE9Zhh4nNu6JdcFGzno3kfRSp1r5`. The page tries the keyless public endpoint `https://solana-rpc.publicnode.com` first. `https://api.mainnet-beta.solana.com` refuses browser requests that send an `Origin` header (HTTP 403), so that URL is the second attempt, not the one used on a normal load.
 - SOL/USD comes from the public Jupiter price API (`lite-api.jup.ag/price/v3`), then CoinGecko’s simple price if Jupiter does not answer.
-- When the balance call succeeds, the balance reads **Live on-chain** and the USD value uses the live price when that call also succeeds. If a public call is rate-limited or blocked, that figure falls back to the snapshot and the label reads **Snapshot**.
+- Until the live balance call succeeds, the balance keeps the snapshot figures and the label reads **Snapshot**. When the balance call succeeds, the balance reads **Live on-chain** and the USD value uses the live price when that call also succeeds. If a public call is rate-limited or blocked, that figure falls back to the snapshot and the label reads **Snapshot**.
 - SOL/USD candles load from Binance public klines (`data-api.binance.vision`, then `api.binance.com`), then Kraken, then CoinGecko OHLC. The chart labels the source and the real bar interval. If every feed fails, the panel says so and draws no candles.
 
 A snapshot push is still required for positions, checks, events, and the loop status. The balance and price do not wait for a deploy.
