@@ -2223,13 +2223,26 @@ function init() {
 
   const chart = $("chart");
   if (chart) {
+    let chartHoverRaf = 0;
+    let chartHoverPending = null;
+    const flushChartHover = () => {
+      chartHoverRaf = 0;
+      if (!chartHoverPending) return;
+      const next = chartHoverPending;
+      chartHoverPending = null;
+      state.chartHover = next;
+      drawChart();
+    };
     chart.addEventListener("mousemove", (event) => {
       if (chart.style.visibility === "hidden") return;
       const rect = chart.getBoundingClientRect();
-      state.chartHover = { x: event.clientX - rect.left, y: event.clientY - rect.top };
-      drawChart();
+      chartHoverPending = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+      if (!chartHoverRaf) chartHoverRaf = requestAnimationFrame(flushChartHover);
     });
     chart.addEventListener("mouseleave", () => {
+      chartHoverPending = null;
+      if (chartHoverRaf) cancelAnimationFrame(chartHoverRaf);
+      chartHoverRaf = 0;
       state.chartHover = null;
       drawChart();
     });
