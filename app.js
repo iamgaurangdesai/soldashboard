@@ -555,6 +555,16 @@ async function fetchWithTimeout(url, options) {
   }
 }
 
+function readEmbeddedSnapshot() {
+  const el = $("desk-snapshot");
+  if (!el || !el.textContent) return null;
+  try {
+    return normalize(JSON.parse(el.textContent));
+  } catch (err) {
+    return null;
+  }
+}
+
 async function loadSnapshot() {
   const res = await fetchWithTimeout("data/snapshot.json?t=" + Date.now());
   if (!res.ok) throw new Error("snapshot " + res.status);
@@ -2097,6 +2107,13 @@ async function refresh() {
     const addr = walletAddress(state.snap);
     const chainP = refreshChain(addr);
     const candleP = refreshCandles(id);
+    if (!state.snap) {
+      const embedded = readEmbeddedSnapshot();
+      if (embedded) {
+        state.snap = embedded;
+        render();
+      }
+    }
     let snapResult;
     try {
       snapResult = { ok: true, snap: await loadSnapshot() };
