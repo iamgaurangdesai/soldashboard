@@ -10,6 +10,7 @@ const TICKET_USD = 25;
 const FEE_RESERVE_DEFAULT = 0.03;
 const POLL_MS = 60000;
 const REQUEST_MS = 8000;
+const PRICE_HEDGE_MS = 400;
 
 const BALANCE_RPCS = [
   "https://solana-rpc.publicnode.com",
@@ -545,13 +546,19 @@ function symbolCell(row) {
   return '<span class="sym">' + esc(sym) + "</span>";
 }
 
-async function fetchWithTimeout(url, options) {
+async function fetchWithTimeout(url, options, abortSignal) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_MS);
+  const onAbort = () => ctrl.abort();
+  if (abortSignal) {
+    if (abortSignal.aborted) ctrl.abort();
+    else abortSignal.addEventListener("abort", onAbort);
+  }
   try {
     return await fetch(url, Object.assign({}, options, { signal: ctrl.signal, cache: "no-store" }));
   } finally {
     clearTimeout(timer);
+    if (abortSignal) abortSignal.removeEventListener("abort", onAbort);
   }
 }
 
@@ -590,34 +597,76 @@ async function fetchBalance(address) {
 }
 
 async function fetchPrice() {
-  const attempts = [
-    async function jupiter() {
-      const res = await fetchWithTimeout("https://lite-api.jup.ag/price/v3?ids=" + SOL_MINT);
-      if (!res.ok) throw new Error("jup " + res.status);
-      const json = await res.json();
-      const row = json[SOL_MINT] || (json.data && json.data[SOL_MINT]);
-      const n = Number(row && (row.usdPrice != null ? row.usdPrice : row.price));
-      if (!(n > 0)) throw new Error("jup shape");
-      return n;
-    },
-    async function coingecko() {
-      const res = await fetchWithTimeout("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd");
-      if (!res.ok) throw new Error("cg " + res.status);
-      const json = await res.json();
-      const n = Number(json && json.solana && json.solana.usd);
-      if (!(n > 0)) throw new Error("cg shape");
-      return n;
-    },
-  ];
-  let last;
-  for (const attempt of attempts) {
-    try {
-      return await attempt();
-    } catch (err) {
-      last = err;
-    }
+  async function jupiter(signal) {
+    const res = await fetchWithTimeout("https://lite-api.jup.ag/price/v3?ids=" + SOL_MINT, undefined, signal);
+    if (!res.ok) throw new Error("jup " + res.status);
+    const json = await res.json();
+    const row = json[SOL_MINT] || (json.data && json.data[SOL_MINT]);
+    const n = Number(row && (row.usdPrice != null ? row.usdPrice : row.price));
+    if (!(n > 0)) throw new Error("jup shape");
+    return n;
   }
-  throw last || new Error("price unavailable");
+  async function coingecko(signal) {
+    const res = await fetchWithTimeout("https://api.coingecko.com/api/v3/simple/price?ids=solana&vs_currencies=usd", undefined, signal);
+    if (!res.ok) throw new Error("cg " + res.status);
+    const json = await res.json();
+    const n = Number(json && json.solana && json.solana.usd);
+    if (!(n > 0)) throw new Error("cg shape");
+    return n;
+  }
+
+  const round = new AbortController();
+  return await new Promise((resolve, reject) => {
+    let settled = false;
+    let jupDone = false;
+    let cgStarted = false;
+    let cgDone = false;
+    let lastErr;
+    let hedgeTimer = 0;
+
+    const stopRound = () => {
+      if (hedgeTimer) clearTimeout(hedgeTimer);
+      hedgeTimer = 0;
+      round.abort();
+    };
+
+    const finish = (price) => {
+      if (settled) return;
+      settled = true;
+      stopRound();
+      resolve(price);
+    };
+
+    const failIfDone = () => {
+      if (settled || !jupDone || !cgDone) return;
+      settled = true;
+      stopRound();
+      reject(lastErr || new Error("price unavailable"));
+    };
+
+    const startCoinGecko = () => {
+      if (settled || cgStarted) return;
+      cgStarted = true;
+      coingecko(round.signal).then(finish).catch((err) => {
+        if (settled) return;
+        lastErr = err;
+        cgDone = true;
+        failIfDone();
+      });
+    };
+
+    jupiter(round.signal).then(finish).catch((err) => {
+      if (settled) return;
+      lastErr = err;
+      jupDone = true;
+      startCoinGecko();
+      failIfDone();
+    });
+
+    hedgeTimer = setTimeout(() => {
+      if (!settled) startCoinGecko();
+    }, PRICE_HEDGE_MS);
+  });
 }
 
 function validCandle(c) {
