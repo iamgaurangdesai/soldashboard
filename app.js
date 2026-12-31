@@ -2074,6 +2074,16 @@ function hitAt(x, y) {
   return null;
 }
 
+let listsPainted = false;
+let listPaintGen = 0;
+
+function paintLists(snap) {
+  paintLog(snap);
+  paintChart();
+  paintDeep(snap);
+  listsPainted = true;
+}
+
 function render() {
   paintChrome(state.snap);
   paintNotice(state.snap);
@@ -2085,9 +2095,28 @@ function render() {
   if (state.focus && !state.snap.checks.some((c) => checkKey(c) === checkKey(state.focus))) state.focus = null;
   paintStats(state.snap);
   paintVerdict(state.snap);
-  paintLog(state.snap);
-  paintChart();
-  paintDeep(state.snap);
+  if (listsPainted) {
+    paintLists(state.snap);
+    return;
+  }
+  const log = $("log");
+  if (log && !log.childElementCount) {
+    log.innerHTML = '<div class="tail-row"><span class="tail-msg">Loading desk lists…</span></div>';
+  }
+  const deep = $("deep");
+  if (deep && !deep.childElementCount) {
+    deep.innerHTML = '<p class="note">Loading scanner checks…</p>';
+  }
+  const snap = state.snap;
+  const genId = ++listPaintGen;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      setTimeout(() => {
+        if (genId !== listPaintGen || state.snap !== snap) return;
+        paintLists(snap);
+      }, 0);
+    });
+  });
 }
 
 async function refresh() {
