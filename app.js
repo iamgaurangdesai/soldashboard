@@ -2109,12 +2109,14 @@ async function refresh() {
       state.snap = snapResult.snap;
       state.snapAt = Date.now();
       state.snapError = "";
+      snapRetries = 0;
       const next = walletAddress(state.snap);
       if (next !== addr) await refreshChain(next);
     } else if (state.snap) {
       state.snapError = "Snapshot refresh failed. Showing the last copy.";
     } else {
       state.snapError = "The desk snapshot didn’t load. Use Refresh to try again.";
+      scheduleSnapRetry();
     }
     if (id !== gen) return;
     render();
@@ -2123,8 +2125,10 @@ async function refresh() {
     paintChart();
   } catch (err) {
     if (id !== gen) return;
-    if (!state.snap) state.snapError = "The desk snapshot didn’t load. Use Refresh to try again.";
-    else if (!state.snapError) state.snapError = "Snapshot refresh failed. Showing the last copy.";
+    if (!state.snap) {
+      state.snapError = "The desk snapshot didn’t load. Use Refresh to try again.";
+      scheduleSnapRetry();
+    } else if (!state.snapError) state.snapError = "Snapshot refresh failed. Showing the last copy.";
     render();
   } finally {
     if (id === gen) {
@@ -2132,6 +2136,18 @@ async function refresh() {
       startPoll();
     }
   }
+}
+
+let snapRetryTimer = 0;
+let snapRetries = 0;
+
+function scheduleSnapRetry() {
+  if (snapRetryTimer || snapRetries >= 3 || state.snap) return;
+  snapRetries += 1;
+  snapRetryTimer = setTimeout(() => {
+    snapRetryTimer = 0;
+    if (!state.snap && !document.hidden) refresh();
+  }, 800);
 }
 
 function startPoll() {
