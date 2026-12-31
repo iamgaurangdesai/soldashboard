@@ -555,10 +555,39 @@ async function fetchWithTimeout(url, options) {
   }
 }
 
+async function readSnapshotText(res) {
+  if (!res.body || typeof res.body.getReader !== "function") {
+    const text = await res.text();
+    if (text.length >= 50000) startLateDeskFont();
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let bytes = 0;
+  let started = false;
+  while (true) {
+    const step = await reader.read();
+    if (step.done) break;
+    chunks.push(step.value);
+    bytes += step.value.byteLength;
+    if (!started && bytes >= 50000) {
+      started = true;
+      startLateDeskFont();
+    }
+  }
+  const joined = new Uint8Array(bytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    joined.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return new TextDecoder().decode(joined);
+}
+
 async function loadSnapshot() {
   const res = await fetchWithTimeout("data/snapshot.json?t=" + Date.now());
   if (!res.ok) throw new Error("snapshot " + res.status);
-  return normalize(await res.json());
+  return normalize(JSON.parse(await readSnapshotText(res)));
 }
 
 async function fetchBalance(address) {
@@ -2090,6 +2119,29 @@ function render() {
   paintDeep(state.snap);
 }
 
+let lateDeskFont = null;
+
+function startLateDeskFont() {
+  if (lateDeskFont || !document.fonts || typeof document.fonts.load !== "function") return lateDeskFont;
+  lateDeskFont = document.fonts.load("400 16px Inter", "\u0100").catch(() => {});
+  return lateDeskFont;
+}
+
+async function warmLateDeskFont(snap) {
+  const rows = (snap.checks ? snap.checks.length : 0)
+    + (snap.events ? snap.events.length : 0)
+    + (snap.closedTrades ? snap.closedTrades.length : 0);
+  if (rows < 200) return;
+  const pending = startLateDeskFont();
+  if (!pending) return;
+  try {
+    await Promise.race([
+      pending,
+      new Promise((resolve) => setTimeout(resolve, 1200)),
+    ]);
+  } catch (err) {}
+}
+
 async function refresh() {
   const id = ++gen;
   setBusy(true);
@@ -2108,6 +2160,7 @@ async function refresh() {
     if (snapResult.ok) {
       state.snap = snapResult.snap;
       state.snapAt = Date.now();
+      await warmLateDeskFont(state.snap);
       state.snapError = "";
       const next = walletAddress(state.snap);
       if (next !== addr) await refreshChain(next);
