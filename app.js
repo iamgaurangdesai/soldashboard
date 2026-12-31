@@ -549,14 +549,15 @@ async function fetchWithTimeout(url, options) {
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), REQUEST_MS);
   try {
-    return await fetch(url, Object.assign({}, options, { signal: ctrl.signal, cache: "no-store" }));
+    const cacheMode = (options && options.cache) || "no-store";
+    return await fetch(url, Object.assign({}, options, { signal: ctrl.signal, cache: cacheMode }));
   } finally {
     clearTimeout(timer);
   }
 }
 
 async function loadSnapshot() {
-  const res = await fetchWithTimeout("data/snapshot.json?t=" + Date.now());
+  const res = await fetchWithTimeout("data/snapshot.json", { cache: "no-cache" });
   if (!res.ok) throw new Error("snapshot " + res.status);
   return normalize(await res.json());
 }
